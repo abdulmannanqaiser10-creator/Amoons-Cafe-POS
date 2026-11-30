@@ -162,7 +162,6 @@ export default function ModuleNav() {
         <span className="module-est-mark" title="AMOONS EST.2024">
           AMOONS EST.2024
         </span>
-        <span className="module-online"><i /> Online</span>
         <time dateTime={now.toISOString()}>
           {now.toLocaleString(undefined, {
             weekday: "short",

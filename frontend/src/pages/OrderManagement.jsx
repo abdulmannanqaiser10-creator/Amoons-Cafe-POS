@@ -386,7 +386,7 @@ function OrderManagement({ mode = "staff" } = {}) {
   const kitchenOrders = (stats?.pending ?? 0) + (stats?.preparing ?? 0) + (stats?.ready ?? 0);
 
   return (
-    <main className={`om-page mp-page${isAdmin ? " mp-page--admin" : ""}`}>
+    <main className={`om-page mp-page mp-orders${isAdmin ? " mp-page--admin" : ""}`}>
       <header className="om-head">
         <button type="button" className="om-back" onClick={() => navigate(backTo)}>
           <ArrowLeftIcon className="om-back-icon" /> Back
@@ -395,8 +395,8 @@ function OrderManagement({ mode = "staff" } = {}) {
           <h1 className="om-title">Order Management</h1>
           <p className="om-sub">
             {isAdmin
-              ? "Admin view of every till order — update, cancel, or permanently delete."
-              : "View and manage all orders placed on the till."}
+              ? "Review, update, and manage every till order."
+              : "View, edit, and print orders from the till."}
           </p>
         </div>
         <div className="om-head-actions">
@@ -410,11 +410,8 @@ function OrderManagement({ mode = "staff" } = {}) {
         </div>
       </header>
 
-      <section className="om-cards" aria-label="Today's order summary">
+      <section className={`om-cards${isAdmin ? "" : " om-cards--pos"}`} aria-label="Today's order summary">
         <MetricCard label="Orders Today" value={stats?.todayOrders ?? "—"} hint="Created today" icon={CartIcon} />
-        {isAdmin ? (
-          <MetricCard label="Revenue Today" value={stats ? formatMoney(stats.todayRevenue) : "—"} hint="Sales excluding cancellations and reversals" icon={CardIcon} tone="burgundy" />
-        ) : null}
         <MetricCard label="In The Kitchen" value={stats ? kitchenOrders : "—"} hint={`${stats?.pending ?? 0} pending · ${stats?.preparing ?? 0} preparing · ${stats?.ready ?? 0} ready`} icon={ClockIcon} />
         <MetricCard label="Outstanding" value={stats ? formatMoney(stats.outstanding) : "—"} hint={`${stats?.unpaidOrders ?? 0} unpaid or partial orders`} icon={AlertIcon} tone="amber" />
       </section>

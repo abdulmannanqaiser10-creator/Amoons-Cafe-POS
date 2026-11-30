@@ -38,7 +38,6 @@ import {
   getDisplayPreferences,
   saveDisplayPreferences,
 } from "../utils/preferences";
-import LexcoreCredit from "../components/LexcoreCredit";
 import {
   holdOrderSnapshot,
   listHeldOrders,
@@ -1277,7 +1276,7 @@ function Home() {
         </nav>
       </aside>
 
-      <header className="dash-header">
+      <header className="dash-header dash-header--clean">
         <svg
           className="dash-header-wave"
           viewBox="0 0 1440 110"
@@ -1301,23 +1300,23 @@ function Home() {
             <span />
           </button>
           <div className="dash-brand-est" aria-label="AMOONS EST.2024">
-            <strong>AMOONS EST.2024</strong>
+            <strong>AMOONS</strong>
           </div>
-
-          <label className="pos-search dash-header-search">
-            <SearchIcon className="pos-search-icon" />
-            <input
-              ref={searchInputRef}
-              type="text"
-              className="pos-search-input"
-              placeholder="Search menu items..."
-              aria-label="Search products"
-              value={search}
-              onChange={(event) => setSearch(event.target.value)}
-            />
-            <kbd>Ctrl + K</kbd>
-          </label>
         </div>
+
+        <label className="pos-search dash-header-search dash-header-search--center">
+          <SearchIcon className="pos-search-icon" />
+          <input
+            ref={searchInputRef}
+            type="text"
+            className="pos-search-input"
+            placeholder="Search menu items..."
+            aria-label="Search products"
+            value={search}
+            onChange={(event) => setSearch(event.target.value)}
+          />
+          <kbd>Ctrl + K</kbd>
+        </label>
 
         <div className="dash-header-meta">
           {isAdmin ? (
@@ -1329,26 +1328,12 @@ function Home() {
               Admin
             </button>
           ) : null}
-          <span
-            className="dash-online"
-            title={
-              shift
-                ? `Online · Shift ${shift.shiftNumber} opened ${new Date(
-                    shift.openedAt
-                  ).toLocaleString()}`
-                : "Online · No shift is currently open"
-            }
-          >
-            <span />
-            Online
-          </span>
-          <span className="dash-date">
+          <span className="dash-date" title={shift ? `Shift ${shift.shiftNumber}` : "No open shift"}>
             <CalendarIcon />
             {now.toLocaleDateString("en-US", {
               weekday: "short",
               month: "short",
               day: "numeric",
-              year: "numeric",
             })}
             <time>
               {now.toLocaleTimeString([], {
@@ -1365,16 +1350,11 @@ function Home() {
               </svg>
             </span>
             <span>{operator?.name || "Cashier 1"}</span>
-            <span className="dash-chevron" aria-hidden="true">⌄</span>
           </span>
         </div>
       </header>
 
-      <div className="dash-lexcore-bar">
-        <LexcoreCredit className="dash-lexcore-credit dash-lexcore-credit--bar" compact />
-      </div>
-
-      {/* Categories: two-line wrap with readable chips */}
+      {/* Categories: compact wrap with consistent chip sizing */}
       <div
         className="pos-toolbar dash-toolbar dash-toolbar--categories dash-toolbar--wrap"
         role="toolbar"

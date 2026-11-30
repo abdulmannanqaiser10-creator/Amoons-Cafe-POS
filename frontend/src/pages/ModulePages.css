@@ -328,8 +328,73 @@ html[data-show-nav="hidden"] .dash-nav {
 
 .mp-page .om-head {
   align-items: center;
-  min-height: 112px;
-  padding: 15px 8px 8px;
+  min-height: 96px;
+  gap: 12px;
+  padding: 14px 12px 10px;
+}
+
+.mp-page.om-page {
+  gap: 14px;
+}
+
+.mp-page .om-cards--pos,
+.mp-page .om-cards {
+  gap: 12px;
+}
+
+.mp-page .om-cards--pos {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.mp-page .om-filters {
+  gap: 12px;
+  padding: 14px;
+  border: 1px solid rgba(74, 0, 29, 0.1);
+  border-radius: 16px;
+  background: #fffdfb;
+}
+
+.mp-page .om-table-card {
+  border-radius: 16px;
+  overflow: hidden;
+}
+
+.mp-page .om-table thead th {
+  white-space: nowrap;
+  font-size: 0.78rem;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+}
+
+.mp-page .om-actions {
+  gap: 6px;
+}
+
+.mp-page .om-action {
+  width: 36px;
+  height: 36px;
+}
+
+.mp-page .module-title-icon {
+  display: grid;
+  width: 44px;
+  height: 44px;
+  place-items: center;
+  border-radius: 12px;
+  background: linear-gradient(145deg, #ffd8e8, #f6bfd5);
+  color: #7a0024;
+}
+
+.mp-page .module-title-icon svg {
+  width: 22px;
+  height: 22px;
+}
+
+.mp-reversals .om-btn--danger.om-btn--sm {
+  gap: 6px;
+  min-height: 36px;
+  padding: 0 12px;
+  border-radius: 10px;
 }
 
 .mp-page .om-back {
@@ -2416,6 +2481,12 @@ html[data-show-nav="hidden"] .dash-nav {
   align-items: center;
 }
 
+@media (max-width: 900px) {
+  .mp-page .om-cards--pos {
+    grid-template-columns: 1fr;
+  }
+}
+
 @media (max-width: 720px) {
   .pos-backbar {
     padding: 10px 12px;
@@ -2425,8 +2496,18 @@ html[data-show-nav="hidden"] .dash-nav {
     grid-template-columns: 1fr;
   }
 
-  .om-cards {
-    grid-template-columns: 1fr 1fr;
+  .om-cards,
+  .mp-page .om-cards--pos {
+    grid-template-columns: 1fr;
+  }
+
+  .mp-page .om-head {
+    min-height: 0;
+    align-items: stretch;
+  }
+
+  .mp-page .om-filters {
+    padding: 12px;
   }
 }
 

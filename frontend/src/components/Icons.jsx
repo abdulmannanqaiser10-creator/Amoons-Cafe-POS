@@ -392,11 +392,11 @@ export function ClipboardIcon(props) {
 
 export function ReverseIcon(props) {
   return (
-    <Icon strokeWidth="2" {...props}>
-      <path d="M4.5 8.2h10.2a4.8 4.8 0 0 1 0 9.6H10" />
-      <path d="M8.4 4.4 4.5 8.2l3.9 3.8" />
-      <path d="M19.5 15.8H9.3a4.8 4.8 0 0 1 0-9.6H14" />
-      <path d="m15.6 19.6 3.9-3.8-3.9-3.8" />
+    <Icon strokeWidth="1.9" {...props}>
+      <path d="M7.2 8.2H16a3.8 3.8 0 0 1 0 7.6h-4.2" />
+      <path d="M10.2 4.8 6.4 8.2l3.8 3.4" />
+      <rect x="5.2" y="12.4" width="8.2" height="7.2" rx="1.4" />
+      <path d="M7.2 14.6h4.2M7.2 16.6h2.8" />
     </Icon>
   );
 }

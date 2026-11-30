@@ -577,9 +577,9 @@ function ShiftReport() {
                 <span>{formatDateTime(closingTarget.openedAt)} — now</span>
               </div>
               <div>
-                <p className="mp-close-kicker">Net revenue</p>
-                <strong>{formatMoney(closingPreview.totals.netRevenue)}</strong>
-                <span>Sales − refunds − expenses</span>
+                <p className="mp-close-kicker">Total sales</p>
+                <strong>{formatMoney(closingPreview.totals.totalSales)}</strong>
+                <span>Before refunds and expenses</span>
               </div>
               <div className={`mp-close-variance mp-close-variance--${closingPreview.difference === 0 ? "ok" : closingPreview.difference > 0 ? "over" : "short"}`}>
                 <p className="mp-close-kicker">Cash difference</p>
@@ -722,7 +722,6 @@ function ShiftReport() {
               <MetricCard label="Online sales" value={formatMoney((detailTotals?.onlineSales ?? 0) + (detailTotals?.aggregatorSales ?? 0))} icon={WalletIcon} />
               <MetricCard label="Refunds" value={formatMoney(detailTotals?.reversedValue ?? 0)} icon={ArrowDownIcon} />
               <MetricCard label="Expenses" value={formatMoney(detailTotals?.pullTotal ?? 0)} icon={ArrowDownIcon} />
-              <MetricCard label="Net revenue" value={formatMoney(detailTotals?.netRevenue ?? 0)} icon={CheckCircleIcon} />
               <MetricCard label="Orders" value={`${detailTotals?.orderCount ?? 0} · ${detailTotals?.completedOrders ?? 0} done`} icon={CheckCircleIcon} />
             </div>
             {selectedShift.closingReport?.denominations?.length ? (
