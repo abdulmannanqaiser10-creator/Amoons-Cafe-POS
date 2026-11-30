@@ -5,7 +5,7 @@ import {
   reversalsApi,
   errorMessage,
 } from "../api/client";
-import ModuleNav from "../components/ModuleNav";
+import PosBackBar from "../components/PosBackBar";
 import OmModal from "../components/orders/OmModal";
 import {
   AlertIcon,
@@ -145,20 +145,26 @@ function OrderReversal() {
 
   const submitReversal = async () => {
     if (!orderToReverse || reason.trim().length < 4 || !manualRefundConfirmed) return;
+    if (!/^\d{5}$/.test(managerPin.trim())) {
+      setNotice({ type: "error", text: "Enter the 5-digit owner PIN to reverse this order." });
+      return;
+    }
     setBusy(true);
     try {
       await ordersApi.reverse(orderToReverse.id, {
         reason: reason.trim(),
-        ...(managerPin.trim() ? { managerPin: managerPin.trim() } : {}),
+        managerPin: managerPin.trim(),
+        ownerPin: managerPin.trim(),
       });
       setOrderToReverse(null);
+      setManagerPin("");
       setNotice({
         type: "success",
         text: `${orderToReverse.orderNumber}: reversal and refund record saved. Process the payment-provider refund separately if applicable.`,
       });
       await load({ silent: true });
     } catch (problem) {
-      setNotice({ type: "error", text: errorMessage(problem, "The order was not reversed.") });
+      setNotice({ type: "error", text: errorMessage(problem, "Incorrect PIN or the order was not reversed.") });
     } finally {
       setBusy(false);
     }
@@ -212,7 +218,7 @@ function OrderReversal() {
 
   return (
     <>
-      <ModuleNav />
+      <PosBackBar title="Order Reversal" subtitle="Secure PIN required to reverse a sale" />
       <main className="om-page mp-page mp-reversals">
         <header className="om-head">
           <div className="module-title-icon"><ReverseIcon /></div>
@@ -301,7 +307,12 @@ function OrderReversal() {
             footer={
               <>
                 <button type="button" className="om-btn om-btn--ghost" onClick={() => setOrderToReverse(null)} disabled={busy}>Keep order</button>
-                <button type="button" className="om-btn om-btn--danger" onClick={submitReversal} disabled={busy || reason.trim().length < 4 || !manualRefundConfirmed}>
+                <button
+                  type="button"
+                  className="om-btn om-btn--danger"
+                  onClick={submitReversal}
+                  disabled={busy || reason.trim().length < 4 || !manualRefundConfirmed || managerPin.trim().length !== 5}
+                >
                   <ReverseIcon className="om-btn-icon" /> {busy ? "Recording…" : "Confirm reversal"}
                 </button>
               </>
@@ -316,8 +327,17 @@ function OrderReversal() {
             <label className="mp-modal-field">Reversal reason (required)
               <textarea className="om-input" rows="3" maxLength="500" value={reason} onChange={(event) => setReason(event.target.value)} placeholder="Explain why this order is being reversed" />
             </label>
-            <label className="mp-modal-field">Manager PIN (if your account is not authorized)
-              <input className="om-input" type="password" inputMode="numeric" maxLength="5" value={managerPin} onChange={(event) => setManagerPin(event.target.value.replace(/\D/g, "").slice(0, 5))} placeholder="5-digit PIN" />
+            <label className="mp-modal-field">Owner PIN (required)
+              <input
+                className="om-input"
+                type="password"
+                inputMode="numeric"
+                maxLength="5"
+                autoComplete="one-time-code"
+                value={managerPin}
+                onChange={(event) => setManagerPin(event.target.value.replace(/\D/g, "").slice(0, 5))}
+                placeholder="Enter 5-digit owner PIN"
+              />
             </label>
             <label className="mp-confirm-refund">
               <input type="checkbox" checked={manualRefundConfirmed} onChange={(event) => setManualRefundConfirmed(event.target.checked)} />

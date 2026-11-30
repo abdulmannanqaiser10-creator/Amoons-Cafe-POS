@@ -7,7 +7,7 @@ import {
   settingsApi,
   staffApi,
 } from "../api/client";
-import ModuleNav from "../components/ModuleNav";
+import PosBackBar from "../components/PosBackBar";
 import ConfirmDialog from "../components/orders/ConfirmDialog";
 import {
   AlertIcon,
@@ -23,6 +23,8 @@ import {
 import { PageNotice } from "../components/PosPageUi";
 import {
   applyPrinterSettings,
+  discoverNativePrinters,
+  isNativePrintAvailable,
   PRINTER_DEFAULTS,
   printSaleBundle,
   testSample,
@@ -215,17 +217,51 @@ function Settings() {
     try {
       const cashier = printer[cashierKey] || {};
       const host = String(cashier.networkHost || printer.networkHost || "").trim();
-      if (!host) throw new Error("Enter the printer IP address.");
       const port = Number(cashier.networkPort || printer.networkPort) || 9100;
+      const native = isNativePrintAvailable();
+
+      if (!host && native) {
+        const discovered = await discoverNativePrinters();
+        if (!discovered.ok || !discovered.printers?.length) {
+          throw new Error(
+            discovered.message ||
+              "No USB or Bluetooth printer found. Plug in USB, pair Bluetooth, or enter a printer IP."
+          );
+        }
+        const summary = discovered.printers
+          .map((item) => `${item.name || item.id} (${item.transport})`)
+          .join(", ");
+        patchCashier(cashierKey, { enabled: true, connection: printer.connection || "Auto" });
+        patchPrinter({
+          connection: printer.connection || "Auto",
+          connectionStatus: "connected",
+          lastError: "",
+        });
+        showNotice(
+          "success",
+          `Detected: ${summary}. Save Changes, then tap Test print.`
+        );
+        return;
+      }
+
+      if (!host) {
+        throw new Error(
+          native
+            ? "No printer detected yet. Connect USB/Bluetooth or enter a printer IP."
+            : "Enter the printer IP address, or install the Amoons Android APK for USB/Bluetooth silent print."
+        );
+      }
+
       const { probeNetworkPrinter } = await import("../utils/printTransport");
-      const result = await probeNetworkPrinter(host, port);
+      const result = await probeNetworkPrinter(host, port, "network");
       patchCashier(cashierKey, {
         networkHost: host,
         networkPort: port,
         enabled: true,
+        connection: printer.connection === "Auto" ? "Auto" : "Network",
       });
       patchPrinter({
-        connection: "Network",
+        connection: printer.connection === "Auto" ? "Auto" : "Network",
         connectionStatus: "connected",
         lastError: "",
         networkHost: cashierKey === "frontCashier" ? host : printer.networkHost,
@@ -233,18 +269,19 @@ function Settings() {
       });
       showNotice(
         "success",
-        `${cashier.label || "Printer"} connected (${result.target}). Save Changes, then Test Receipt.`
+        `${cashier.label || "Printer"} connected (${result.target}). Save Changes, then Test print.`
       );
     } catch (problem) {
       patchPrinter({
         connectionStatus: "error",
-        lastError: errorMessage(problem, problem.message || "Network connect failed."),
+        lastError: errorMessage(problem, problem.message || "Printer detect failed."),
       });
       showNotice(
         "error",
         errorMessage(
           problem,
-          problem.message || "Could not reach the printer. Start the Local Print Agent or use the Android APK."
+          problem.message ||
+            "Could not reach the printer. On Android, connect USB or pair Bluetooth; or enter a network IP."
         )
       );
     } finally {
@@ -349,16 +386,16 @@ function Settings() {
   const saveButtonVisible = ["profile", "system", "notifications", "printer"].includes(tab);
 
   if (status === "loading") {
-    return <><ModuleNav /><main className="mp-settings"><div className="mp-state">Loading your saved settings…</div></main></>;
+    return <><PosBackBar title="Settings" subtitle="Fonts, printer, and account" /><main className="mp-settings"><div className="mp-state">Loading your saved settings…</div></main></>;
   }
 
   if (status === "error") {
-    return <><ModuleNav /><main className="mp-settings"><div className="mp-state mp-state--error" role="alert">{error}<button type="button" className="om-btn om-btn--ghost" onClick={load}>Try again</button></div></main></>;
+    return <><PosBackBar title="Settings" subtitle="Fonts, printer, and account" /><main className="mp-settings"><div className="mp-state mp-state--error" role="alert">{error}<button type="button" className="om-btn om-btn--ghost" onClick={load}>Try again</button></div></main></>;
   }
 
   return (
     <>
-      <ModuleNav />
+      <PosBackBar title="Settings" subtitle="Fonts, printer, and account" />
       <main className="mp-settings">
         <header className="mp-settings-head">
           <div className="module-title-icon"><GearIcon /></div>
@@ -489,7 +526,8 @@ function Settings() {
               <>
                 <h2>Printer Settings</h2>
                 <p className="mp-settings-description">
-                  Connect your network thermal printer, choose paper size, then test. Status:{" "}
+                  One-click silent printing — no print dialog. On the Android APK, Auto mode uses USB,
+                  then Bluetooth, then network IP. Status:{" "}
                   <strong>
                     {printer.connectionStatus === "connected"
                       ? "Connected"
@@ -502,16 +540,41 @@ function Settings() {
 
                 <div className="mp-settings-card">
                   <h3>1. Connect printer</h3>
-                  <p className="mp-settings-description">Enter the printer IP (port 9100). Use Detect to verify it is online.</p>
+                  <p className="mp-settings-description">
+                    {isNativePrintAvailable()
+                      ? "APK detected: plug in a USB printer or pair a Bluetooth printer, then Detect. Network IP is optional."
+                      : "Enter the printer IP (port 9100), or use the Amoons Android APK for USB/Bluetooth silent print."}
+                  </p>
                   <div className="mp-settings-form">
-                    <Field label="Printer IP address">
+                    <Field label="Connection">
+                      <select
+                        value={printer.connection || "Auto"}
+                        onChange={(event) => {
+                          const connection = event.target.value;
+                          patchPrinter({ connection });
+                          patchCashier("frontCashier", { connection, enabled: true });
+                        }}
+                      >
+                        <option value="Auto">Auto (USB → Bluetooth → Network)</option>
+                        <option value="USB">USB</option>
+                        <option value="Bluetooth">Bluetooth</option>
+                        <option value="Network">Network (IP)</option>
+                      </select>
+                    </Field>
+                    <Field label="Printer IP (optional on Android)">
                       <input
                         maxLength="120"
                         placeholder="192.168.1.50"
                         value={printer.frontCashier?.networkHost || printer.networkHost || ""}
                         onChange={(event) => {
                           patchCashier("frontCashier", { networkHost: event.target.value, enabled: true });
-                          patchPrinter({ networkHost: event.target.value, connection: "Network" });
+                          patchPrinter({
+                            networkHost: event.target.value,
+                            connection:
+                              event.target.value.trim() && printer.connection === "Auto"
+                                ? "Auto"
+                                : printer.connection || "Auto",
+                          });
                         }}
                       />
                     </Field>

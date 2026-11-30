@@ -23,6 +23,8 @@ const REQUIRED_TABLES = [
   "stock_movements",
   "loyalty_members",
   "loyalty_entries",
+  "recipes",
+  "recipe_ingredients",
 ];
 
 const STEPS = [
@@ -99,6 +101,13 @@ const STEPS = [
       ALTER TABLE orders DROP CONSTRAINT IF EXISTS orders_status_check;
       ALTER TABLE orders ADD CONSTRAINT orders_status_check
         CHECK (status IN ('Pending','Preparing','Ready','Completed','Cancelled','Reversed'));
+      ALTER TABLE orders DROP CONSTRAINT IF EXISTS orders_payment_method_check;
+      ALTER TABLE orders ADD CONSTRAINT orders_payment_method_check
+        CHECK (payment_method IN ('Cash','Card','Online','Foodpanda','Bank Transfer'));
+      ALTER TABLE orders DROP CONSTRAINT IF EXISTS orders_payment_status_check;
+      ALTER TABLE orders ADD CONSTRAINT orders_payment_status_check
+        CHECK (payment_status IN ('Paid','Unpaid','Partial','Pending Verification'));
+      ALTER TABLE orders ADD COLUMN IF NOT EXISTS payment_receipt TEXT;
       ALTER TABLE orders ADD COLUMN IF NOT EXISTS reversed_at TIMESTAMPTZ;
       ALTER TABLE orders ADD COLUMN IF NOT EXISTS tax_rate   NUMERIC(6,3) NOT NULL DEFAULT 0;
       ALTER TABLE orders ADD COLUMN IF NOT EXISTS tax_amount NUMERIC(14,2) NOT NULL DEFAULT 0;
@@ -114,6 +123,10 @@ const STEPS = [
       ALTER TABLE orders ADD COLUMN IF NOT EXISTS srb_payload JSONB;
       ALTER TABLE orders ADD COLUMN IF NOT EXISTS srb_response JSONB;
       ALTER TABLE orders ADD COLUMN IF NOT EXISTS srb_submitted_at TIMESTAMPTZ;
+      ALTER TABLE orders ADD COLUMN IF NOT EXISTS table_number INTEGER;
+      ALTER TABLE orders DROP CONSTRAINT IF EXISTS orders_table_number_check;
+      ALTER TABLE orders ADD CONSTRAINT orders_table_number_check
+        CHECK (table_number IS NULL OR (table_number >= 1 AND table_number <= 99));
 
       CREATE TABLE IF NOT EXISTS order_items (
         id           SERIAL PRIMARY KEY,
@@ -306,6 +319,31 @@ const STEPS = [
       CREATE INDEX IF NOT EXISTS idx_stock_movements_item ON stock_movements (item_id);
       CREATE INDEX IF NOT EXISTS idx_stock_movements_created
         ON stock_movements (created_at DESC);
+
+      CREATE TABLE IF NOT EXISTS recipes (
+        id          SERIAL PRIMARY KEY,
+        product_id  INTEGER NOT NULL UNIQUE REFERENCES products(id) ON DELETE CASCADE,
+        name        VARCHAR(160) NOT NULL,
+        notes       TEXT,
+        created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+        updated_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+      );
+
+      CREATE TABLE IF NOT EXISTS recipe_ingredients (
+        id                    SERIAL PRIMARY KEY,
+        recipe_id             INTEGER NOT NULL REFERENCES recipes(id) ON DELETE CASCADE,
+        inventory_product_id  INTEGER NOT NULL REFERENCES products(id) ON DELETE RESTRICT,
+        quantity              NUMERIC(14,3) NOT NULL,
+        unit                  VARCHAR(40) NOT NULL DEFAULT 'pcs',
+        created_at            TIMESTAMPTZ NOT NULL DEFAULT now(),
+
+        CONSTRAINT recipe_ingredients_qty_check CHECK (quantity > 0),
+        CONSTRAINT recipe_ingredients_unique UNIQUE (recipe_id, inventory_product_id)
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_recipe_ingredients_recipe
+        ON recipe_ingredients (recipe_id);
+      CREATE INDEX IF NOT EXISTS idx_recipes_product ON recipes (product_id);
     `,
   },
   {

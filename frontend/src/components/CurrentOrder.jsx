@@ -19,6 +19,7 @@ function CurrentOrder({
   saving = false,
   onSubmit,
   onClear,
+  onHold,
   onNotice,
   editingLabel = "",
 }) {
@@ -94,16 +95,22 @@ function CurrentOrder({
 
   const kotBusy = saving && (printMode === "kitchen" || printMode === "kot");
   const billBusy = saving && printMode === "bill";
+  const completeBusy = saving && printMode === "complete";
+
+  const channelLabel =
+    form?.channel === "Dine-In" && form?.tableNumber
+      ? `Dine In · Table ${form.tableNumber}`
+      : form?.channel || "Order";
 
   return (
-    <div className="ord ord--compact ord--page">
+    <div className="ord ord--compact ord--drawer">
       <div className="ord-head">
         <div>
           <h2 className="ord-title">
-            {editingLabel ? `Edit ${editingLabel}` : "Order summary"}
+            {editingLabel ? `Edit ${editingLabel}` : "Current Order"}
           </h2>
           <p className="ord-sub">
-            {cart.length} items · {cartCount} pcs
+            {cart.length} items · {cartCount} pcs · {channelLabel}
           </p>
         </div>
       </div>
@@ -161,6 +168,7 @@ function CurrentOrder({
           )}
 
           {errors.items ? <p className="om-error">{errors.items}</p> : null}
+          {errors.tableNumber ? <p className="om-error">{errors.tableNumber}</p> : null}
         </section>
 
         <section className="ord-checkout">
@@ -173,6 +181,7 @@ function CurrentOrder({
             errors={errors}
             showAmount={false}
             showNote={false}
+            showChannel={false}
           />
         </section>
 
@@ -329,13 +338,6 @@ function CurrentOrder({
             </div>
           ) : null}
 
-          {redeemTier ? (
-            <div className="ord-tally-row">
-              <span className="ord-tally-label">Redeemed points</span>
-              <span className="ord-tally-value">{redeemTier.points} pts</span>
-            </div>
-          ) : null}
-
           {discountAmount > 0 ? (
             <div className="ord-tally-row">
               <span className="ord-tally-label">After discount</span>
@@ -360,7 +362,7 @@ function CurrentOrder({
           </div>
         </div>
 
-        <div className="ord-actions">
+        <div className="ord-actions ord-actions--grid">
           <button
             type="button"
             className="ord-ghost"
@@ -368,6 +370,16 @@ function CurrentOrder({
             disabled={saving || cart.length === 0}
           >
             Clear
+          </button>
+
+          <button
+            type="button"
+            className="ord-ghost ord-ghost--hold"
+            onClick={() => onHold?.()}
+            disabled={saving || cart.length === 0}
+            title="Save this order and clear the till"
+          >
+            Hold
           </button>
 
           <button
@@ -385,9 +397,19 @@ function CurrentOrder({
             className="ord-print ord-print--bill"
             onClick={() => runCheckout("bill")}
             disabled={saving || cart.length === 0}
-            title="Save order and print customer bill"
+            title="Save and print customer bill (keeps order open)"
           >
-            {billBusy ? "Printing Bill…" : saving ? "Working…" : "Print Bill"}
+            {billBusy ? "Printing Bill…" : "Print Bill"}
+          </button>
+
+          <button
+            type="button"
+            className="ord-print ord-print--complete"
+            onClick={() => runCheckout("complete")}
+            disabled={saving || cart.length === 0}
+            title="Complete order, submit SRB receipt, and print"
+          >
+            {completeBusy ? "Completing…" : "Complete Bill"}
           </button>
         </div>
       </div>

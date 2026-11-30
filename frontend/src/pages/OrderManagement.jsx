@@ -91,6 +91,7 @@ function OrderManagement({ mode = "staff" } = {}) {
   const [paymentMethod, setPaymentMethod] = useState("Cash");
   const [cancelOrder, setCancelOrder] = useState(null);
   const [deleteOrder, setDeleteOrder] = useState(null);
+  const [printTarget, setPrintTarget] = useState(null);
   const knownIdsRef = useRef(new Set());
   const primedRef = useRef(false);
 
@@ -201,11 +202,10 @@ function OrderManagement({ mode = "staff" } = {}) {
     }
   };
 
-  const printOrder = async (order) => {
+  const printOrder = async (order, mode = "bill") => {
     if (busy) return;
     setBusy(true);
     try {
-      // Always reload the order so edited/new lines are included on the receipt.
       const full = await ordersApi.get(order.id);
       if (!full?.items?.length) {
         throw new Error("This order has no line items to print.");
@@ -245,7 +245,10 @@ function OrderManagement({ mode = "staff" } = {}) {
         discountPercentage: Number(full.discountPercent || full.discountPercentage) || 0,
         taxTotal,
         taxAmount: taxTotal,
-        taxRate: Number(full.taxRate) || 0,
+        taxRate:
+          Number(full.taxRate) ||
+          Number(profile?.settings?.tax?.rate) ||
+          0,
         total,
         amountPaid,
         balanceDue: Math.max(0, total - amountPaid),
@@ -255,6 +258,7 @@ function OrderManagement({ mode = "staff" } = {}) {
         paymentStatus: full.paymentStatus,
         status: full.status,
         channel: full.channel,
+        tableNumber: full.tableNumber,
         riderName: full.riderName || "",
         riderPhone: full.riderPhone || "",
         deliveryAddress: full.deliveryAddress || "",
@@ -263,18 +267,41 @@ function OrderManagement({ mode = "staff" } = {}) {
         orderNumber: full.orderNumber,
       };
 
+      const printMode =
+        mode === "kitchen" || mode === "kot"
+          ? "kitchen"
+          : mode === "complete"
+            ? "bill"
+            : "bill";
+
+      if (mode === "complete" && full.status === "Pending") {
+        try {
+          const completed = await ordersApi.complete(full.id);
+          Object.assign(receiptOrder, completed, {
+            items: completed.items?.length ? completed.items : items,
+            status: "Completed",
+          });
+        } catch (completeError) {
+          showNotice(
+            "error",
+            errorMessage(completeError, "Could not complete order before printing.")
+          );
+        }
+      }
+
       const message = await printSaleBundle(receiptOrder, {
-        mode: "bill",
+        mode: printMode,
         business: profile?.settings?.business,
         receipt: profile?.settings?.receipt,
       });
+      setPrintTarget(null);
       showNotice(
         "success",
         message ||
-          `Receipt printed for ${full.orderNumber} (${items.length} items, ${printer?.paperWidth || 80}mm).`
+          `Printed ${full.orderNumber} (${items.length} items, ${printer?.paperWidth || 80}mm).`
       );
       await load({ silent: true });
-      if (selected?.id === full.id) setSelected(full);
+      if (selected?.id === full.id) setSelected(await ordersApi.get(full.id));
     } catch (problem) {
       showNotice("error", errorMessage(problem, problem.message || "Could not print the receipt."));
     } finally {
@@ -385,7 +412,9 @@ function OrderManagement({ mode = "staff" } = {}) {
 
       <section className="om-cards" aria-label="Today's order summary">
         <MetricCard label="Orders Today" value={stats?.todayOrders ?? "—"} hint="Created today" icon={CartIcon} />
-        <MetricCard label="Revenue Today" value={stats ? formatMoney(stats.todayRevenue) : "—"} hint="Sales excluding cancellations and reversals" icon={CardIcon} tone="burgundy" />
+        {isAdmin ? (
+          <MetricCard label="Revenue Today" value={stats ? formatMoney(stats.todayRevenue) : "—"} hint="Sales excluding cancellations and reversals" icon={CardIcon} tone="burgundy" />
+        ) : null}
         <MetricCard label="In The Kitchen" value={stats ? kitchenOrders : "—"} hint={`${stats?.pending ?? 0} pending · ${stats?.preparing ?? 0} preparing · ${stats?.ready ?? 0} ready`} icon={ClockIcon} />
         <MetricCard label="Outstanding" value={stats ? formatMoney(stats.outstanding) : "—"} hint={`${stats?.unpaidOrders ?? 0} unpaid or partial orders`} icon={AlertIcon} tone="amber" />
       </section>
@@ -446,7 +475,7 @@ function OrderManagement({ mode = "staff" } = {}) {
                       >
                         <span className="om-action-glyph"><PencilIcon /></span>
                       </button>
-                      <button type="button" className="om-action" title="Print Complete Receipt" aria-label={`Print complete receipt for ${order.orderNumber}`} onClick={() => printOrder(order)} disabled={busy}><span className="om-action-glyph"><PrinterIcon /></span></button>
+                      <button type="button" className="om-action" title="Print" aria-label={`Print ${order.orderNumber}`} onClick={() => setPrintTarget(order)} disabled={busy}><span className="om-action-glyph"><PrinterIcon /></span></button>
                       {isAdmin ? (
                         <button
                           type="button"
@@ -648,6 +677,50 @@ function OrderManagement({ mode = "staff" } = {}) {
           onConfirm={confirmDelete}
           onCancel={() => setDeleteOrder(null)}
         />
+      ) : null}
+
+      {printTarget ? (
+        <OmModal
+          title={`Print ${printTarget.orderNumber}`}
+          onClose={() => (!busy ? setPrintTarget(null) : null)}
+          footer={
+            <button
+              type="button"
+              className="om-btn om-btn--ghost"
+              onClick={() => setPrintTarget(null)}
+              disabled={busy}
+            >
+              Cancel
+            </button>
+          }
+        >
+          <div className="om-print-choices">
+            <button
+              type="button"
+              className="om-btn om-btn--ghost"
+              disabled={busy}
+              onClick={() => printOrder(printTarget, "kitchen")}
+            >
+              Print KOT
+            </button>
+            <button
+              type="button"
+              className="om-btn om-btn--ghost"
+              disabled={busy}
+              onClick={() => printOrder(printTarget, "bill")}
+            >
+              Print Bill
+            </button>
+            <button
+              type="button"
+              className="om-btn om-btn--primary"
+              disabled={busy}
+              onClick={() => printOrder(printTarget, "complete")}
+            >
+              {busy ? "Printing…" : "Print Complete Receipt"}
+            </button>
+          </div>
+        </OmModal>
       ) : null}
     </main>
   );

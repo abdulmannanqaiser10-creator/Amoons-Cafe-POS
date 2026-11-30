@@ -3,8 +3,6 @@ import { useLocation, useNavigate } from "react-router-dom";
 
 import MenuItems from "../components/MenuItems";
 import CurrentOrder from "../components/CurrentOrder";
-import LexcoreLogo from "../components/LexcoreLogo";
-import LexcoreCredit from "../components/LexcoreCredit";
 import PosWebsiteOrderNotice from "../components/PosWebsiteOrderNotice";
 import ConfirmDialog from "../components/orders/ConfirmDialog";
 import {
@@ -40,7 +38,20 @@ import {
   getDisplayPreferences,
   saveDisplayPreferences,
 } from "../utils/preferences";
+import LexcoreCredit from "../components/LexcoreCredit";
+import {
+  holdOrderSnapshot,
+  listHeldOrders,
+  removeHeldOrder,
+} from "../utils/heldOrders";
 import "./Home.css";
+
+const TABLE_OPTIONS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12];
+const ORDER_TYPE_OPTIONS = [
+  { id: "Dine-In", label: "Dine In" },
+  { id: "Takeaway", label: "Takeaway" },
+  { id: "Delivery", label: "Delivery" },
+];
 
 const navItems = [
   { id: "new", label: "New Order" },
@@ -73,7 +84,8 @@ const navRoutes = {
 const emptyOrderForm = {
   customerName: "",
   customerPhone: "",
-  channel: "Dine-In",
+  channel: "",
+  tableNumber: null,
   paymentMethod: "Cash",
   riderName: "",
   riderPhone: "",
@@ -314,6 +326,11 @@ function Home() {
   const [leaving, setLeaving] = useState(false);
   const [toast, setToast] = useState("");
   const [editingOrder, setEditingOrder] = useState(null);
+  const [pendingProduct, setPendingProduct] = useState(null);
+  const [typeStep, setTypeStep] = useState(null); // null | "type" | "table"
+  const [heldOrders, setHeldOrders] = useState(() => listHeldOrders());
+  const [heldOpen, setHeldOpen] = useState(false);
+  const [typeLocked, setTypeLocked] = useState(false);
 
   const [orderForm, setOrderForm] = useState(emptyOrderForm);
   const [orderErrors, setOrderErrors] = useState({});
@@ -507,8 +524,7 @@ function Home() {
     return Math.max(0, Number(source.stock) || 0);
   };
 
-  // Add item to cart — keep the till open and refresh the Current Order summary.
-  const addToCart = (product) => {
+  const pushProductToCart = (product) => {
     const available = leftOf(product.id);
     let outcome = "added";
 
@@ -546,6 +562,54 @@ function Home() {
 
     if (outcome === "stock") {
       showToast(`${product.name} is out of stock`);
+      return false;
+    }
+
+    setOrderOpen(true);
+    return true;
+  };
+
+  // First item requires order type (+ table for dine-in); later taps just add.
+  const addToCart = (product) => {
+    if (!typeLocked || !orderForm.channel) {
+      setPendingProduct(product);
+      setTypeStep("type");
+      return;
+    }
+    pushProductToCart(product);
+  };
+
+  const cancelTypeFlow = () => {
+    setPendingProduct(null);
+    setTypeStep(null);
+  };
+
+  const selectOrderType = (channel) => {
+    if (channel === "Dine-In") {
+      setOrderForm((previous) => ({ ...previous, channel, tableNumber: null }));
+      setTypeStep("table");
+      return;
+    }
+    setOrderForm((previous) => ({ ...previous, channel, tableNumber: null }));
+    setTypeLocked(true);
+    setTypeStep(null);
+    if (pendingProduct) {
+      pushProductToCart(pendingProduct);
+      setPendingProduct(null);
+    }
+  };
+
+  const selectTable = (tableNumber) => {
+    setOrderForm((previous) => ({
+      ...previous,
+      channel: "Dine-In",
+      tableNumber,
+    }));
+    setTypeLocked(true);
+    setTypeStep(null);
+    if (pendingProduct) {
+      pushProductToCart(pendingProduct);
+      setPendingProduct(null);
     }
   };
 
@@ -628,6 +692,40 @@ function Home() {
     setEditingOrder(null);
     editLoadRef.current = null;
     setOrderOpen(false);
+    setTypeLocked(false);
+    setPendingProduct(null);
+    setTypeStep(null);
+  };
+
+  const holdCurrentOrder = () => {
+    if (cart.length === 0) return;
+    holdOrderSnapshot({
+      cart,
+      form: orderForm,
+      editingOrderId: editingOrder?.id || null,
+      editingOrderNumber: editingOrder?.orderNumber || "",
+    });
+    setHeldOrders(listHeldOrders());
+    startNewOrder();
+    showToast("Order held — resume it anytime from Held Orders");
+  };
+
+  const resumeHeldOrder = (id) => {
+    const held = listHeldOrders().find((row) => row.id === id);
+    if (!held) return;
+    setCart(Array.isArray(held.cart) ? held.cart : []);
+    setOrderForm({ ...emptyOrderForm, ...(held.form || {}) });
+    setEditingOrder(
+      held.editingOrderId
+        ? { id: held.editingOrderId, orderNumber: held.editingOrderNumber }
+        : null
+    );
+    setTypeLocked(Boolean(held.form?.channel));
+    removeHeldOrder(id);
+    setHeldOrders(listHeldOrders());
+    setHeldOpen(false);
+    setOrderOpen(true);
+    showToast("Held order restored");
   };
 
   useEffect(() => {
@@ -671,6 +769,7 @@ function Home() {
           customerName: order.customerName || "",
           customerPhone: order.customerPhone || "",
           channel: order.channel || "Dine-In",
+          tableNumber: order.tableNumber || null,
           paymentMethod:
             order.paymentMethod === "Card" || order.paymentMethod === "Cash"
               ? order.paymentMethod
@@ -690,6 +789,7 @@ function Home() {
               ? Number(order.discountPercent || order.discountPercentage) || 0
               : 0,
         });
+        setTypeLocked(true);
         setOrderErrors({});
         setOrderOpen(true);
         showToast(`Editing ${order.orderNumber}`);
@@ -758,6 +858,7 @@ function Home() {
       items: cartSnapshot,
       channel: formSnapshot.channel,
       deliveryAddress: formSnapshot.deliveryAddress,
+      tableNumber: formSnapshot.tableNumber,
       total,
     });
 
@@ -771,6 +872,8 @@ function Home() {
       customerName: formSnapshot.customerName || "",
       customerPhone: formSnapshot.customerPhone,
       channel: formSnapshot.channel,
+      tableNumber:
+        formSnapshot.channel === "Dine-In" ? formSnapshot.tableNumber : null,
       paymentMethod: formSnapshot.paymentMethod,
       riderName: formSnapshot.riderName,
       riderPhone: formSnapshot.riderPhone,
@@ -857,9 +960,10 @@ function Home() {
     );
     const grandTotal = Number(order?.total ?? total ?? bill.total) || 0;
 
-    return {
+      return {
       ...(order || {}),
       orderNumber: order?.orderNumber || "KOT",
+      tokenNumber: order?.tokenNumber || order?.orderNumber || "KOT",
       items: printItems,
       status,
       amountPaid: status === "Completed" ? grandTotal : Number(order?.amountPaid ?? grandTotal) || 0,
@@ -882,6 +986,7 @@ function Home() {
       customerName: formSnapshot.customerName || order?.customerName,
       customerPhone: formSnapshot.customerPhone,
       channel: formSnapshot.channel,
+      tableNumber: formSnapshot.tableNumber ?? order?.tableNumber ?? null,
       paymentMethod: formSnapshot.paymentMethod,
       riderName: formSnapshot.riderName,
       riderPhone: formSnapshot.riderPhone,
@@ -957,7 +1062,10 @@ function Home() {
     }
   };
 
-  /** Print Bill — saves, completes, prints bill, then clears the till. */
+  /**
+   * Print Bill — save + print pre-receipt, keep till open.
+   * Complete Bill — save + complete (SRB) + print official receipt, then clear.
+   */
   const submitOrder = async (printMode = "bill") => {
     const mode = String(printMode || "bill").toLowerCase();
     if (mode === "kitchen" || mode === "kot") {
@@ -967,6 +1075,7 @@ function Home() {
 
     if (saving || cart.length === 0) return;
 
+    const doComplete = mode === "complete" || mode === "both";
     const prepared = prepareOrderCheckout();
     setOrderErrors(prepared.problems);
     if (Object.keys(prepared.problems).length > 0) {
@@ -1002,7 +1111,26 @@ function Home() {
       return;
     }
 
-    // Always print the cart that was just saved (includes newly added edit lines).
+    let completed = false;
+    let completedOrder = order;
+    if (doComplete) {
+      const shouldComplete = !isEdit || editingOrder?.status === "Pending" || order.status === "Pending";
+      if (shouldComplete) {
+        try {
+          completedOrder = await ordersApi.complete(
+            order.id,
+            redeemPoints > 0 ? { redeemPoints } : {}
+          );
+          completed = true;
+          order = completedOrder || order;
+        } catch (error) {
+          showToast(
+            `${order.orderNumber} was saved, but could not be completed: ${errorMessage(error, "server update failed")}`
+          );
+        }
+      }
+    }
+
     const printOrder = toPrintOrder(
       {
         ...order,
@@ -1015,12 +1143,15 @@ function Home() {
         taxAmount: order.taxAmount ?? bill.taxAmount,
         taxTotal: order.taxTotal ?? order.taxAmount ?? bill.taxAmount,
         total: order.total ?? total,
+        srbInvoiceId: order.srbInvoiceId,
+        srbQrLink: order.srbQrLink,
+        srbStatus: order.srbStatus,
       },
       cartSnapshot,
       formSnapshot,
       bill,
       total,
-      "Completed"
+      doComplete && completed ? "Completed" : "Pending"
     );
 
     let printed = null;
@@ -1035,46 +1166,43 @@ function Home() {
       printError = errorMessage(error, "printing failed");
     }
 
-    let completed = false;
-    const shouldComplete = !isEdit || editingOrder?.status === "Pending";
-    if (shouldComplete) {
-      try {
-        await ordersApi.complete(
-          order.id,
-          redeemPoints > 0 ? { redeemPoints } : {}
-        );
-        completed = true;
-      } catch (error) {
-        showToast(
-          `${order.orderNumber} was saved, but could not be marked Completed/Paid: ${errorMessage(error, "server update failed")}`
-        );
-      }
-    }
-
     reload();
 
-    if (printed) {
-      const alert = completed ? announceNewOrder(order) : null;
-      showToast(
-        `${order.orderNumber} · ${formatMoney(order.total)} · ${printed}${
-          alert ? ` · ${alert === "speech" ? "voice alert" : "alert tone"} played` : ""
-        }`
-      );
-      startNewOrder();
-    } else {
-      // Keep Current Order open so the cashier can retry Print Bill.
-      setEditingOrder(order);
-      setOrderOpen(true);
+    if (doComplete && completed) {
+      if (printed) {
+        const alert = announceNewOrder(order);
+        showToast(
+          `${order.orderNumber} · ${formatMoney(order.total)} · completed${
+            order.srbInvoiceId ? ` · SRB ${order.srbInvoiceId}` : ""
+          } · ${printed}${
+            alert ? ` · ${alert === "speech" ? "voice alert" : "alert tone"} played` : ""
+          }`
+        );
+        startNewOrder();
+      } else {
+        setEditingOrder(order);
+        setOrderOpen(true);
+        showToast(
+          `${order.orderNumber} completed${
+            order.srbInvoiceId ? ` · SRB ${order.srbInvoiceId}` : ""
+          }, but ${printError || "printing failed"}.`
+        );
+      }
       setSaving(false);
-      showToast(
-        `${order.orderNumber} was saved${completed ? " to Orders" : ""}, but ${
-          printError || "bill printing is unavailable"
-        }. Order kept open.`
-      );
       return;
     }
 
+    // Print Bill only — keep order open for Complete Bill later.
+    setEditingOrder(order);
+    setOrderOpen(true);
     setSaving(false);
+    if (printed) {
+      showToast(`${order.orderNumber} · bill printed · order kept open`);
+    } else {
+      showToast(
+        `${order.orderNumber} was saved, but ${printError || "bill printing is unavailable"}.`
+      );
+    }
   };
 
   const handleNav = (item) => {
@@ -1101,59 +1229,6 @@ function Home() {
   };
   const closeCurrentOrder = () => setOrderOpen(false);
 
-  if (orderOpen) {
-    return (
-      <div className="pos-page dash-page dash-page--order">
-        <header className="dash-order-page-head">
-          <button
-            type="button"
-            className="dash-order-back"
-            onClick={closeCurrentOrder}
-          >
-            ← Back to menu
-          </button>
-          <div>
-            <p className="dash-order-kicker">Current Till</p>
-            <h1>{editingOrder?.orderNumber ? `Edit ${editingOrder.orderNumber}` : "Current Order"}</h1>
-          </div>
-          <button
-            type="button"
-            className="dash-order-close"
-            onClick={closeCurrentOrder}
-            aria-label="Close current order"
-          >
-            <CloseIcon />
-          </button>
-        </header>
-
-        <main className="dash-order-page-main">
-          <CurrentOrder
-            cart={cart}
-            cartCount={cartCount}
-            subtotal={cartSubtotal}
-            tax={paymentTax}
-            updateQuantity={updateQuantity}
-            removeItem={removeItem}
-            form={orderForm}
-            onFormChange={changeOrderForm}
-            errors={orderErrors}
-            saving={saving}
-            onSubmit={submitOrder}
-            onClear={startNewOrder}
-            onNotice={showToast}
-            editingLabel={editingOrder?.orderNumber || ""}
-          />
-        </main>
-
-        {toast ? (
-          <div className="pos-toast" role="status">
-            {toast}
-          </div>
-        ) : null}
-      </div>
-    );
-  }
-
   return (
     <div
       className={`pos-page dash-page${sidebarOpen ? " dash-page--sidebar-open" : ""}${
@@ -1172,7 +1247,7 @@ function Home() {
       <aside className="dash-sidebar" aria-label="POS sidebar">
         <div className="dash-sidebar-head">
           <div>
-            <p className="dash-sidebar-kicker">Lexcore Solutions</p>
+            <p className="dash-sidebar-kicker">AMOONS EST.2024</p>
             <strong>Navigation</strong>
           </div>
           <button
@@ -1200,9 +1275,6 @@ function Home() {
             </button>
           ))}
         </nav>
-        <div className="dash-sidebar-foot">
-          <LexcoreCredit className="dash-lexcore-credit" compact />
-        </div>
       </aside>
 
       <header className="dash-header">
@@ -1228,22 +1300,9 @@ function Home() {
             <span />
             <span />
           </button>
-          <span className="dash-brand-mark" aria-hidden="true">
-            <LexcoreLogo showWordmark={false} compact />
-          </span>
-          <div className="dash-brand-lex">
-            <strong>Lexcore Solutions</strong>
-            <span>INTELLIGENT DIGITAL SOLUTIONS</span>
+          <div className="dash-brand-est" aria-label="AMOONS EST.2024">
+            <strong>AMOONS EST.2024</strong>
           </div>
-          {business?.name ? (
-            <>
-              <span className="dash-brand-divider" aria-hidden="true" />
-              <div className="dash-brand-amoons">
-                <strong>{business.name}</strong>
-                <span>STORE</span>
-              </div>
-            </>
-          ) : null}
 
           <label className="pos-search dash-header-search">
             <SearchIcon className="pos-search-icon" />
@@ -1311,8 +1370,16 @@ function Home() {
         </div>
       </header>
 
-      {/* Categories: single horizontal row; products scroll below */}
-      <div className="pos-toolbar dash-toolbar dash-toolbar--categories" role="toolbar" aria-label="Menu categories">
+      <div className="dash-lexcore-bar">
+        <LexcoreCredit className="dash-lexcore-credit dash-lexcore-credit--bar" compact />
+      </div>
+
+      {/* Categories: two-line wrap with readable chips */}
+      <div
+        className="pos-toolbar dash-toolbar dash-toolbar--categories dash-toolbar--wrap"
+        role="toolbar"
+        aria-label="Menu categories"
+      >
         {categoryNames.map((category) => (
           <button
             key={category}
@@ -1323,14 +1390,7 @@ function Home() {
                 : ""
             }`}
             aria-pressed={selectedCategory === category}
-            onClick={(event) => {
-              setActiveCategory(category);
-              event.currentTarget.scrollIntoView({
-                behavior: "smooth",
-                inline: "center",
-                block: "nearest",
-              });
-            }}
+            onClick={() => setActiveCategory(category)}
           >
             <CategoryIcon category={category} />
             {category}
@@ -1369,29 +1429,173 @@ function Home() {
         </main>
       </div>
 
-      {cartCount > 0 ? (
-        <button
-          type="button"
-          className="dash-cart-fab"
-          onClick={openCurrentOrder}
-          aria-label={`Open current order, ${cartCount} items`}
-        >
-          <CartIcon aria-hidden="true" />
-          <span className="dash-cart-fab-copy">
-            <strong>Current Order</strong>
-            <span>
-              {cartCount} items · {formatMoney(orderBill.total)}
+      <div className="dash-fab-stack">
+        {heldOrders.length > 0 ? (
+          <button
+            type="button"
+            className="dash-held-fab"
+            onClick={() => setHeldOpen(true)}
+            aria-label={`Held orders, ${heldOrders.length}`}
+          >
+            Held ({heldOrders.length})
+          </button>
+        ) : null}
+        {cartCount > 0 ? (
+          <button
+            type="button"
+            className="dash-cart-fab"
+            onClick={openCurrentOrder}
+            aria-label={`Open current order, ${cartCount} items`}
+          >
+            <CartIcon aria-hidden="true" />
+            <span className="dash-cart-fab-copy">
+              <strong>Current Order</strong>
+              <span>
+                {cartCount} items · {formatMoney(orderBill.total)}
+              </span>
             </span>
-          </span>
-          <span className="dash-cart-fab-count">{cartCount}</span>
-        </button>
-      ) : null}
+            <span className="dash-cart-fab-count">{cartCount}</span>
+          </button>
+        ) : null}
+      </div>
 
       <PosWebsiteOrderNotice />
 
-      <div className="dash-lexcore-bar" aria-label="Lexcore Solutions">
-        <LexcoreCredit className="dash-lexcore-credit dash-lexcore-credit--bar" compact />
-      </div>
+      {orderOpen ? (
+        <>
+          <button
+            type="button"
+            className="ord-drawer-scrim"
+            aria-label="Close current order"
+            onClick={closeCurrentOrder}
+          />
+          <aside className="ord-drawer" aria-label="Current order">
+            <div className="ord-drawer-head">
+              <button
+                type="button"
+                className="ord-drawer-close"
+                onClick={closeCurrentOrder}
+                aria-label="Close"
+              >
+                <CloseIcon />
+              </button>
+            </div>
+            <CurrentOrder
+              cart={cart}
+              cartCount={cartCount}
+              subtotal={cartSubtotal}
+              tax={paymentTax}
+              updateQuantity={updateQuantity}
+              removeItem={removeItem}
+              form={orderForm}
+              onFormChange={changeOrderForm}
+              errors={orderErrors}
+              saving={saving}
+              onSubmit={submitOrder}
+              onClear={startNewOrder}
+              onHold={holdCurrentOrder}
+              onNotice={showToast}
+              editingLabel={editingOrder?.orderNumber || ""}
+            />
+          </aside>
+        </>
+      ) : null}
+
+      {typeStep ? (
+        <div className="pos-modal-scrim" role="presentation" onClick={cancelTypeFlow}>
+          <div
+            className="pos-modal"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="pos-type-title"
+            onClick={(event) => event.stopPropagation()}
+          >
+            {typeStep === "type" ? (
+              <>
+                <h2 id="pos-type-title">Select order type</h2>
+                <p className="pos-modal-sub">
+                  {pendingProduct
+                    ? `Adding ${pendingProduct.name}`
+                    : "Choose how this order will be served"}
+                </p>
+                <div className="pos-type-grid">
+                  {ORDER_TYPE_OPTIONS.map((option) => (
+                    <button
+                      key={option.id}
+                      type="button"
+                      className="pos-type-btn"
+                      onClick={() => selectOrderType(option.id)}
+                    >
+                      {option.label}
+                    </button>
+                  ))}
+                </div>
+              </>
+            ) : (
+              <>
+                <h2 id="pos-type-title">Select table</h2>
+                <p className="pos-modal-sub">Required for dine-in orders</p>
+                <div className="pos-table-grid">
+                  {TABLE_OPTIONS.map((table) => (
+                    <button
+                      key={table}
+                      type="button"
+                      className="pos-table-btn"
+                      onClick={() => selectTable(table)}
+                    >
+                      {table}
+                    </button>
+                  ))}
+                </div>
+                <button type="button" className="pos-modal-back" onClick={() => setTypeStep("type")}>
+                  Back to order type
+                </button>
+              </>
+            )}
+            <button type="button" className="pos-modal-cancel" onClick={cancelTypeFlow}>
+              Cancel
+            </button>
+          </div>
+        </div>
+      ) : null}
+
+      {heldOpen ? (
+        <div className="pos-modal-scrim" role="presentation" onClick={() => setHeldOpen(false)}>
+          <div
+            className="pos-modal pos-modal--held"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="pos-held-title"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <h2 id="pos-held-title">Held orders</h2>
+            {heldOrders.length === 0 ? (
+              <p className="pos-modal-sub">No held orders.</p>
+            ) : (
+              <ul className="pos-held-list">
+                {heldOrders.map((held) => (
+                  <li key={held.id}>
+                    <div>
+                      <strong>{held.label || "Held order"}</strong>
+                      <span>
+                        {(held.cart || []).reduce((n, i) => n + (i.quantity || 0), 0)} pcs ·{" "}
+                        {held.form?.channel || "—"}
+                        {held.form?.tableNumber ? ` · T${held.form.tableNumber}` : ""}
+                      </span>
+                    </div>
+                    <button type="button" onClick={() => resumeHeldOrder(held.id)}>
+                      Resume
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+            <button type="button" className="pos-modal-cancel" onClick={() => setHeldOpen(false)}>
+              Close
+            </button>
+          </div>
+        </div>
+      ) : null}
 
       {/* Bottom navigation */}
       {showNavBar ? (

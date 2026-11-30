@@ -72,7 +72,7 @@ async function resolveLines(client, rawItems) {
 
   const { products, stock } = await loadCatalogue(client, ids);
   const items = [];
-  const deductions = [];
+  const productQuantities = new Map();
 
   for (const raw of rawItems) {
     const quantity = Math.trunc(Number(raw?.quantity));
@@ -115,16 +115,76 @@ async function resolveLines(client, rawItems) {
       });
     }
 
-    if (product.trackStock) {
-      const have = stock.get(productId) ?? 0;
-      const already = deductions.find((d) => d.productId === productId);
-      const wanted = quantity + (already ? already.quantity : 0);
+    productQuantities.set(
+      productId,
+      (productQuantities.get(productId) || 0) + quantity
+    );
+  }
 
-      if (wanted > have) return { error: NOT_ENOUGH(product.name, wanted, have) };
+  const recipeRows = await client.query(
+    `SELECT r.product_id AS "productId",
+            ri.inventory_product_id AS "inventoryProductId",
+            ri.quantity::float AS quantity,
+            p.name AS name,
+            p.track_stock AS "trackStock"
+       FROM recipes r
+       JOIN recipe_ingredients ri ON ri.recipe_id = r.id
+       JOIN products p ON p.id = ri.inventory_product_id
+      WHERE r.product_id = ANY($1::int[])`,
+    [[...productQuantities.keys()]]
+  );
 
-      if (already) already.quantity = wanted;
-      else deductions.push({ productId, quantity, name: product.name });
+  const recipeProductIds = new Set(
+    recipeRows.rows.map((row) => Number(row.productId))
+  );
+  const ingredientIds = [
+    ...new Set(recipeRows.rows.map((row) => Number(row.inventoryProductId))),
+  ];
+
+  if (ingredientIds.length) {
+    const ingredientStock = await client.query(
+      `SELECT product_id, quantity::float AS quantity
+         FROM inventory_items
+        WHERE product_id = ANY($1::int[])
+        FOR UPDATE`,
+      [ingredientIds]
+    );
+    for (const row of ingredientStock.rows) {
+      stock.set(Number(row.product_id), Number(row.quantity));
     }
+  }
+
+  const deductions = [];
+  const pushDeduction = (productId, quantity, name) => {
+    const already = deductions.find((d) => d.productId === productId);
+    const wanted = quantity + (already ? already.quantity : 0);
+    const have = stock.get(productId) ?? 0;
+    if (wanted > have) {
+      return NOT_ENOUGH(name, wanted, have);
+    }
+    if (already) already.quantity = wanted;
+    else deductions.push({ productId, quantity, name });
+    return null;
+  };
+
+  for (const row of recipeRows.rows) {
+    const portions = productQuantities.get(Number(row.productId)) || 0;
+    const needed =
+      Math.round(portions * Number(row.quantity) * 1000) / 1000;
+    const err = pushDeduction(
+      Number(row.inventoryProductId),
+      needed,
+      row.name
+    );
+    if (err) return { error: err };
+  }
+
+  for (const [productId, quantity] of productQuantities.entries()) {
+    if (recipeProductIds.has(productId)) continue;
+    const product = products.get(productId);
+    if (!product?.trackStock) continue;
+    const err = pushDeduction(productId, quantity, product.name);
+    if (err) return { error: err };
   }
 
   const subtotal =
@@ -180,18 +240,75 @@ async function recordMovements(client, deductions, { userId, orderId, reason }) 
  * reverse. Only products that track stock are touched.
  */
 async function deductionsOf(client, orderId) {
-  const result = await client.query(
+  const lines = await client.query(
     `SELECT oi.product_id AS "productId",
-            sum(oi.quantity)::int AS quantity,
+            sum(oi.quantity)::float AS quantity,
             max(oi.product_name) AS name
        FROM order_items oi
-       JOIN products p ON p.id = oi.product_id
-      WHERE oi.order_id = $1 AND p.track_stock = true
+      WHERE oi.order_id = $1
       GROUP BY oi.product_id`,
     [orderId]
   );
 
-  return result.rows;
+  if (!lines.rowCount) return [];
+
+  const productQuantities = new Map(
+    lines.rows.map((row) => [Number(row.productId), Number(row.quantity)])
+  );
+
+  const recipeRows = await client.query(
+    `SELECT r.product_id AS "productId",
+            ri.inventory_product_id AS "inventoryProductId",
+            ri.quantity::float AS quantity,
+            p.name AS name
+       FROM recipes r
+       JOIN recipe_ingredients ri ON ri.recipe_id = r.id
+       JOIN products p ON p.id = ri.inventory_product_id
+      WHERE r.product_id = ANY($1::int[])`,
+    [[...productQuantities.keys()]]
+  );
+
+  const recipeProductIds = new Set(
+    recipeRows.rows.map((row) => Number(row.productId))
+  );
+  const deductionsMap = new Map();
+
+  for (const row of recipeRows.rows) {
+    const portions = productQuantities.get(Number(row.productId)) || 0;
+    const needed =
+      Math.round(portions * Number(row.quantity) * 1000) / 1000;
+    const key = Number(row.inventoryProductId);
+    const existing = deductionsMap.get(key);
+    if (existing) {
+      existing.quantity =
+        Math.round((existing.quantity + needed) * 1000) / 1000;
+    } else {
+      deductionsMap.set(key, {
+        productId: key,
+        quantity: needed,
+        name: row.name,
+      });
+    }
+  }
+
+  for (const row of lines.rows) {
+    const productId = Number(row.productId);
+    if (recipeProductIds.has(productId)) continue;
+    const tracked = await client.query(
+      `SELECT p.track_stock AS "trackStock", p.name
+         FROM products p
+        WHERE p.id = $1`,
+      [productId]
+    );
+    if (!tracked.rowCount || !tracked.rows[0].trackStock) continue;
+    deductionsMap.set(productId, {
+      productId,
+      quantity: Number(row.quantity),
+      name: tracked.rows[0].name || row.name,
+    });
+  }
+
+  return [...deductionsMap.values()];
 }
 
 /**

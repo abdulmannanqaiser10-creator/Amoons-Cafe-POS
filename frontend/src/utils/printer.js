@@ -1,10 +1,15 @@
 import { settingsApi } from "../api/client";
 import { buildEscPos } from "./escpos";
-import { printRawToNetwork, probeNetworkPrinter } from "./printTransport";
+import {
+  printRawToNetwork,
+  probeNetworkPrinter,
+  isNativePrintAvailable,
+  discoverNativePrinters,
+} from "./printTransport";
 
 export const CASHIER_DEFAULT = {
   enabled: true,
-  connection: "Network",
+  connection: "Auto",
   networkHost: "",
   networkPort: 9100,
   printerName: "",
@@ -12,9 +17,9 @@ export const CASHIER_DEFAULT = {
 };
 
 export const PRINTER_DEFAULTS = {
-  printerName: "Network Thermal Printer",
+  printerName: "Thermal Printer",
   printerType: "Both",
-  connection: "Network",
+  connection: "Auto",
   paperWidth: 80,
   customPaperWidthMm: 80,
   autoDetectPaperWidth: false,
@@ -60,10 +65,18 @@ const recentJobKeys = new Map();
 const emit = () => listeners.forEach((fn) => fn(settings));
 
 function normalizeConnection(value) {
-  const raw = String(value || "Network");
-  if (raw === "QZ Tray" || raw === "RawBT" || raw === "USB") return "Network";
-  if (["Network", "Browser"].includes(raw)) return raw;
-  return "Network";
+  const raw = String(value || "Auto");
+  if (raw === "QZ Tray" || raw === "RawBT") return "Auto";
+  if (["Auto", "USB", "Bluetooth", "Network", "Browser"].includes(raw)) return raw;
+  return "Auto";
+}
+
+function connectionToTransport(connection) {
+  const mode = normalizeConnection(connection);
+  if (mode === "USB") return "usb";
+  if (mode === "Bluetooth") return "bluetooth";
+  if (mode === "Network") return "network";
+  return "auto";
 }
 
 function normalizeCashier(raw, fallback) {
@@ -71,7 +84,7 @@ function normalizeCashier(raw, fallback) {
   return {
     ...base,
     enabled: base.enabled !== false,
-    connection: "Network",
+    connection: normalizeConnection(base.connection || fallback.connection || "Auto"),
     networkHost: String(base.networkHost || "").trim(),
     networkPort: Number(base.networkPort) > 0 ? Number(base.networkPort) : 9100,
     printerName: String(base.printerName || "").trim(),
@@ -176,24 +189,45 @@ function guardDuplicate(key, windowMs = 2500) {
 
 async function sendToCashier(cashier, kind, order, businessName) {
   if (!cashier?.enabled) return null;
-  const host = String(cashier.networkHost || "").trim();
-  if (!host) {
+  const host = String(cashier.networkHost || settings.networkHost || "").trim();
+  const transport = connectionToTransport(
+    cashier.connection || settings.connection || "Auto"
+  );
+  const native = isNativePrintAvailable();
+
+  // Network-only without IP still needs a host; Auto/USB/BT on Android can auto-detect.
+  if (!host && transport === "network" && !native) {
     throw new Error(
       `${cashier.label || "Cashier"} printer IP is not configured in Printer Settings.`
     );
   }
+  if (!host && !native && transport === "auto") {
+    throw new Error(
+      "No printer configured. Install the Amoons Android APK for USB/Bluetooth silent print, or enter a network printer IP."
+    );
+  }
+
+  const business = sendToCashier._business || {};
   const style = {
     ...styleFromSettings(),
-    businessName: businessName || "Amoons",
+    businessName: businessName || business.name || "AMOONS",
+    branchName: business.branchName || business.name || "AMOONS",
+    businessAddress: business.address || "",
+    businessTaxNumber: business.taxNumber || "",
   };
-  const bytes = buildEscPos(kind, { ...order, cashierLabel: cashier.label }, style);
+  const bytes = buildEscPos(
+    kind,
+    { ...order, cashierLabel: cashier.label, printChannel: "POS APP" },
+    style
+  );
   const copies = Math.min(Math.max(Number(settings.copies) || 1, 1), 5);
   let last = null;
   for (let i = 0; i < copies; i += 1) {
     last = await printRawToNetwork({
       host,
-      port: cashier.networkPort || 9100,
+      port: cashier.networkPort || settings.networkPort || 9100,
       bytes,
+      transport,
     });
   }
   return last;
@@ -283,15 +317,17 @@ export async function printSaleBundle(order, receiptProfiles = {}) {
 
   if (normalizeConnection(settings.connection) === "Browser") {
     throw new Error(
-      "Browser print dialog is disabled for POS. Configure Network printing with the Local Print Agent or Android APK."
+      "Browser print dialog is disabled for POS. Use the Amoons Android APK for one-click silent printing (USB / Bluetooth / Network)."
     );
   }
 
   const mode = String(receiptProfiles.mode || "both").toLowerCase();
+  const business = receiptProfiles.business || {};
   const businessName =
-    receiptProfiles.business?.name ||
+    business.name ||
     order.businessName ||
-    "Amoons";
+    "AMOONS";
+  sendToCashier._business = business;
 
   const dedupeKey = `${mode}:${order.id || order.orderNumber}:${(order.items || [])
     .map((i) => `${i.name}:${i.quantity}`)
@@ -299,18 +335,22 @@ export async function printSaleBundle(order, receiptProfiles = {}) {
   guardDuplicate(dedupeKey);
 
   let sent = false;
-  if (mode === "kitchen" || mode === "kot") {
-    sent = await printKotRouted(order, businessName);
-  } else if (mode === "both") {
-    sent = await printKotRouted(order, businessName);
-    sent = (await printBillRouted(order, businessName)) || sent;
-  } else {
-    sent = await printBillRouted(order, businessName);
+  try {
+    if (mode === "kitchen" || mode === "kot") {
+      sent = await printKotRouted(order, businessName);
+    } else if (mode === "both") {
+      sent = await printKotRouted(order, businessName);
+      sent = (await printBillRouted(order, businessName)) || sent;
+    } else {
+      sent = await printBillRouted(order, businessName);
+    }
+  } finally {
+    sendToCashier._business = null;
   }
 
   if (!sent) {
     throw new Error(
-      "Print failed. Check printer IP, Local Print Agent / Android APK, and try Test Receipt."
+      "Print failed. On Android: connect USB or pair Bluetooth (or set printer IP). Then try Test print again."
     );
   }
 
@@ -321,7 +361,7 @@ export async function printSaleBundle(order, receiptProfiles = {}) {
         ? "KOT + bill"
         : "Bill";
 
-  return `${label} sent to network printer (${effectivePaperWidth()}mm)`;
+  return `${label} sent silently (${effectivePaperWidth()}mm)`;
 }
 
 export async function testPrinterConnection() {
@@ -334,14 +374,33 @@ export async function testPrinterConnection() {
     settings.frontCashier?.networkPort ||
     settings.networkPort ||
     9100;
-  return probeNetworkPrinter(host, port);
+  const transport = connectionToTransport(settings.connection);
+  if (isNativePrintAvailable() && !host) {
+    const discovered = await discoverNativePrinters();
+    if (discovered.ok && discovered.printers.length) {
+      return {
+        ok: true,
+        via: "native",
+        target: discovered.printers
+          .map((p) => `${p.transport}:${p.name || p.id}`)
+          .join(", "),
+        printers: discovered.printers,
+      };
+    }
+  }
+  return probeNetworkPrinter(host, port, transport);
 }
 
-export async function testPrintReceipt(sampleOrder, businessName = "Amoons") {
+export { isNativePrintAvailable, discoverNativePrinters };
+
+export async function testPrintReceipt(sampleOrder, businessName = "AMOONS") {
   if (!loaded) await loadPrinterSettings();
   return printSaleBundle(sampleOrder, {
     mode: "bill",
-    business: { name: businessName },
+    business: {
+      name: businessName,
+      branchName: businessName,
+    },
   });
 }
 
@@ -430,32 +489,55 @@ export function printAvailable() {
   return typeof window !== "undefined";
 }
 
-export function testSample(items = [], orderNumber = "TEST-PRINT") {
+export function testSample(items = [], orderNumber = "A-TEST-1") {
   const now = new Date().toISOString();
   const lines = items.slice(0, 3).map((item) => {
     const price = Number(item.price) || 0;
-    return { name: item.name, quantity: 1, price, lineTotal: price, category: item.category };
+    return {
+      name: item.name,
+      quantity: 1,
+      price,
+      lineTotal: price,
+      category: item.category,
+      variation: item.variation || "",
+    };
   });
-  const subtotal = lines.reduce((sum, line) => sum + line.lineTotal, 0);
+  const subtotal = lines.reduce((sum, line) => sum + line.lineTotal, 0) || 550;
+  const taxRate = 8;
+  const taxTotal = Math.round(subtotal * (taxRate / 100) * 100) / 100;
+  const total = Math.round((subtotal + taxTotal) * 100) / 100;
   return {
     orderNumber,
+    tokenNumber: orderNumber,
     createdAt: now,
-    channel: "Dine-In",
+    channel: "Takeaway",
     status: "Completed",
     items: lines.length
       ? lines
-      : [{ name: "Test item", quantity: 1, price: 100, lineTotal: 100 }],
-    subtotal: subtotal || 100,
+      : [
+          {
+            name: "Cappuccino",
+            quantity: 1,
+            price: 550,
+            lineTotal: 550,
+            variation: "Normal milk",
+          },
+        ],
+    subtotal,
     discountAmount: 0,
     discountType: "none",
-    taxTotal: 0,
-    total: subtotal || 100,
-    paymentMethod: "Cash",
-    amountPaid: subtotal || 100,
+    taxTotal,
+    taxAmount: taxTotal,
+    taxRate,
+    total,
+    paymentMethod: "Card",
+    amountPaid: total,
     paymentStatus: "Paid",
     balanceDue: 0,
+    customerName: "Guest",
     customerPhone: "",
-    note: "Printer settings test — no order was created.",
+    deliveryAddress: "Guest",
+    note: "",
   };
 }
 

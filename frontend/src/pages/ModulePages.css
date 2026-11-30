@@ -212,6 +212,18 @@ html[data-show-nav="hidden"] .dash-nav {
   font-weight: 700;
 }
 
+.module-est-mark {
+  display: inline-flex;
+  align-items: center;
+  color: #4a001d;
+  font-size: clamp(0.78rem, 1.2vw, 0.95rem);
+  font-weight: 900;
+  letter-spacing: 0.08em;
+  line-height: 1.1;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
 .module-lexcore {
   display: inline-flex;
   align-items: center;
@@ -2326,5 +2338,100 @@ html[data-show-nav="hidden"] .dash-nav {
 
   .mp-settings-head .om-btn {
     margin-left: 0;
+  }
+}
+
+/* POS back bar (replaces ModuleNav on operational pages) */
+.pos-backbar {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 12px 18px;
+  border-bottom: 1px solid rgba(74, 0, 29, 0.12);
+  background: linear-gradient(180deg, #fffdfb, #faf4f6);
+}
+
+.pos-backbar-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 40px;
+  padding: 0 14px;
+  border: 1px solid rgba(74, 0, 29, 0.16);
+  border-radius: 999px;
+  background: #fff;
+  color: var(--lex-burgundy, #4a001d);
+  font: inherit;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.pos-backbar-btn svg {
+  width: 16px;
+  height: 16px;
+}
+
+.pos-backbar-copy h1 {
+  margin: 0;
+  font-size: 1.15rem;
+  color: var(--lex-burgundy, #4a001d);
+}
+
+.pos-backbar-copy p {
+  margin: 2px 0 0;
+  color: rgba(39, 20, 27, 0.65);
+  font-size: 0.85rem;
+}
+
+.om-print-choices {
+  display: grid;
+  gap: 10px;
+}
+
+.om-print-choices .om-btn {
+  width: 100%;
+  justify-content: center;
+}
+
+.ad-recipe-block {
+  margin-top: 28px;
+}
+
+.ad-recipe-ings {
+  display: grid;
+  gap: 10px;
+}
+
+.ad-recipe-ings-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.ad-recipe-ing-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1.6fr) 90px 80px 40px;
+  gap: 8px;
+  align-items: center;
+}
+
+@media (max-width: 720px) {
+  .pos-backbar {
+    padding: 10px 12px;
+  }
+
+  .ad-recipe-ing-row {
+    grid-template-columns: 1fr;
+  }
+
+  .om-cards {
+    grid-template-columns: 1fr 1fr;
+  }
+}
+
+@media (max-width: 520px) {
+  .om-cards {
+    grid-template-columns: 1fr;
   }
 }

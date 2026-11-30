@@ -41,14 +41,16 @@ function validateCustomerPhone(value) {
   return null;
 }
 
-async function taxOf(subtotal, client = db) {
-  const { value } = await readSettings("tax", client);
-  if (value?.enabled && Number(value.rate) > 0) {
-    return applyTax(subtotal, value);
-  }
+function websiteTaxRate(paymentMethod) {
+  if (paymentMethod === "Bank Transfer") return 8;
+  if (paymentMethod === "Cash") return 15;
+  return 15;
+}
+
+async function taxOf(subtotal, paymentMethod = "Cash") {
   return applyTax(subtotal, {
     enabled: true,
-    rate: 16,
+    rate: websiteTaxRate(paymentMethod),
     inclusive: false,
     label: "Sales tax",
   });
@@ -176,9 +178,17 @@ exports.create = async (req, res) => {
     }
 
     const paymentMethod = String(body.paymentMethod ?? "Cash");
-    if (!["Cash", "Card"].includes(paymentMethod)) {
-      return badRequest(res, "Payment method must be Cash or Card.");
+    if (!["Cash", "Card", "Bank Transfer"].includes(paymentMethod)) {
+      return badRequest(
+        res,
+        "Payment method must be Cash, Card, or Bank Transfer."
+      );
     }
+
+    const receiptRaw = String(body.paymentReceipt ?? "").trim();
+    const paymentReceipt =
+      receiptRaw && receiptRaw.length <= 2_500_000 ? receiptRaw : null;
+    const bankTransfer = paymentMethod === "Bank Transfer";
 
     const redeemPoints = Math.trunc(toNumber(body.redeemPoints));
     const tier = redeemPoints > 0 ? findRewardTier(redeemPoints) : null;
@@ -203,6 +213,8 @@ exports.create = async (req, res) => {
       area ? `Area: ${area}` : null,
       deliveryFee > 0 ? `Delivery fee: Rs ${deliveryFee}` : null,
       tier ? `Redeemed: ${tier.points} pts → ${tier.label}` : null,
+      bankTransfer ? "Payment: Bank Transfer · Pending Verification" : null,
+      paymentReceipt ? "Receipt uploaded for verification" : null,
       body.notes ? `Notes: ${String(body.notes).trim()}` : null,
       email ? `Email: ${email}` : null,
       body.externalOrderId
@@ -235,30 +247,36 @@ exports.create = async (req, res) => {
       }
 
       const afterDiscount = round2(Math.max(0, subtotal - discountAmount));
-      const tax = await taxOf(afterDiscount, client);
+      const tax = await taxOf(afterDiscount, paymentMethod);
       const total = round2(tax.total + (fulfillment === "Delivery" ? deliveryFee : 0));
 
-      const amountPaid =
-        paymentMethod === "Card"
+      const amountPaid = bankTransfer
+        ? 0
+        : paymentMethod === "Card"
           ? total
           : Math.min(
               Math.max(0, round2(toNumber(body.amountPaid) || total)),
               total
             );
-      const paymentStatus =
-        amountPaid <= 0 ? "Unpaid" : amountPaid >= total ? "Paid" : "Partial";
+      const paymentStatus = bankTransfer
+        ? "Pending Verification"
+        : amountPaid <= 0
+          ? "Unpaid"
+          : amountPaid >= total
+            ? "Paid"
+            : "Partial";
 
       const orderResult = await client.query(
         `INSERT INTO orders
            (order_number, customer_name, customer_phone, channel, status, payment_method,
             payment_status, amount_paid, subtotal, discount_amount, discount_type, discount_percent,
             discount_after_tax, tax_rate, tax_amount, total,
-            note, delivery_address, created_by)
+            note, delivery_address, payment_receipt, created_by)
          VALUES (
            'WEB-' || to_char(now(), 'YYMMDD') || '-' ||
              lpad(nextval('order_number_seq')::text, 5, '0'),
            $1, $2, $3, 'Pending', $4, $5, $6, $7, $8, $9, $10, false,
-           $11, $12, $13, $14, $15, NULL
+           $11, $12, $13, $14, $15, $16, NULL
          )
          RETURNING id, order_number AS "orderNumber"`,
         [
@@ -277,6 +295,7 @@ exports.create = async (req, res) => {
           total,
           note || null,
           deliveryAddress,
+          paymentReceipt,
         ]
       );
 

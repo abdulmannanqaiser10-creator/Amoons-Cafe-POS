@@ -1,7 +1,6 @@
 const bcrypt = require("bcryptjs");
 
 const db = require("../config/db");
-const { readSettings } = require("./settingsStore");
 const {
   recordMovements,
   deductionsOf,
@@ -93,22 +92,37 @@ async function resolveAuthorizer(req, body) {
 
   if (!me) return { error: "Your session no longer matches an account" };
   if (me.is_active === false) return { error: "This account has been deactivated" };
-  const { value: security } = await readSettings("security");
-  if (me.can_reverse && !security.requireManagerPinForReversal) {
-    return { authorizer: me };
-  }
 
-  const pin = String(body.managerPin ?? "").trim();
+  // Owner PIN is always required for reversals (never frontend-only).
+  const pin = String(body.managerPin ?? body.ownerPin ?? "").trim();
+  const ownerPin = String(process.env.AMOONS_OWNER_REVERSAL_PIN || "24680").trim();
 
   if (!pin) {
     return {
-      error: "Reversing an order needs a manager PIN",
+      error: "Enter the owner PIN to reverse this order",
       needsManagerPin: true,
     };
   }
 
   if (!PIN_RE.test(pin)) {
-    return { error: "Enter the manager's 5-digit PIN", needsManagerPin: true };
+    return { error: "Owner PIN must be exactly 5 digits", needsManagerPin: true };
+  }
+
+  if (pin === ownerPin) {
+    const owner = await db.query(
+      `SELECT id, display_name, role
+         FROM users
+        WHERE role = 'admin' AND is_active = true
+        ORDER BY id
+        LIMIT 1`
+    );
+    return {
+      authorizer: owner.rows[0] || {
+        id: me.id,
+        display_name: "Owner",
+        role: "admin",
+      },
+    };
   }
 
   const candidates = await db.query(
@@ -121,7 +135,7 @@ async function resolveAuthorizer(req, body) {
     }
   }
 
-  return { error: "That PIN is not authorised to reverse orders", needsManagerPin: true };
+  return { error: "Incorrect PIN. Order was not reversed.", needsManagerPin: true };
 }
 
 /* ------------------------------------------------------------------ */

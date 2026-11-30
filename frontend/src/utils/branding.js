@@ -8,16 +8,17 @@ export const LEXCORE = {
   url: "https://lexcoresolutions.com",
   tagline: "Intelligent Digital Solutions",
   logoSrc: "/lexcorelogo.png",
+  poweredBy: "Powered By Lexcore Solution",
 };
 
-/** On-screen brand label — Lexcore Solutions only (no “Powered by”). */
-export const BRAND_LABEL = LEXCORE.name;
+/** On-screen clickable credit label. */
+export const BRAND_LABEL = LEXCORE.poweredBy;
 
 /** Receipt / print footer line. */
-export const PRINT_VENDOR_LINE = `${LEXCORE.name} | ${LEXCORE.phone} | ${LEXCORE.email}`;
+export const PRINT_VENDOR_LINE = `${LEXCORE.poweredBy} | ${LEXCORE.email} | ${LEXCORE.phone}`;
 
 /** @deprecated Use BRAND_LABEL — kept for older imports. */
-export const POWERED_BY_LABEL = LEXCORE.name;
+export const POWERED_BY_LABEL = LEXCORE.poweredBy;
 
 /** @deprecated Use PRINT_VENDOR_LINE. */
 export const POWERED_BY_PRINT = PRINT_VENDOR_LINE;

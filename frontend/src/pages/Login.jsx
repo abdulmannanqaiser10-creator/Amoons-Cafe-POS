@@ -1,7 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import LexcoreLogo from "../components/LexcoreLogo";
-import LexcoreCredit from "../components/LexcoreCredit";
 import { api, errorMessage } from "../api/client";
 import { useMenu } from "../components/MenuProvider";
 
@@ -58,7 +56,7 @@ function RevealIcon({ off }) {
 
 function BrandPanel() {
   return (
-    <aside className="brand-panel brand-panel--coffee" aria-label="Lexcore Solutions">
+    <aside className="brand-panel brand-panel--coffee" aria-label="Amoons">
       <img
         className="brand-coffee-photo"
         src="/login-coffee.jpg"
@@ -66,11 +64,8 @@ function BrandPanel() {
         decoding="async"
       />
       <div className="brand-coffee-veil" aria-hidden="true" />
-      <div className="brand-head brand-head--lexcore">
-        <LexcoreLogo light compact />
-      </div>
       <div className="brand-art brand-art--coffee">
-        <p className="brand-coffee-quote brand-coffee-amoons">Amoons</p>
+        <p className="brand-est-mark">AMOONS EST.2024</p>
         <p className="brand-coffee-tag">Crafted for modern hospitality.</p>
       </div>
     </aside>
@@ -151,24 +146,17 @@ function Login() {
         <div className="login-shell login-shell--modern">
           <BrandPanel />
 
-          <section className="login-panel" aria-label="Lexcore Solutions login" aria-busy={verifying}>
+          <section className="login-panel" aria-label="Amoons login" aria-busy={verifying}>
             <div className="login-body">
               <p className="sr-only">
                 Enter your 5-digit PIN using the keypad or your keyboard number keys.
               </p>
 
               <header className="login-header text-center">
-                <div className="login-lexcore-badge">
-                  <LexcoreLogo compact />
-                </div>
-
+                <p className="login-est-mark">AMOONS EST.2024</p>
                 <h1 className="login-title login-title--welcome">
-                  <span className="login-title-line">Hey Amoons,</span>
-                  <span className="login-title-line">
-                    Welcome to <span className="login-accent">Lexcore Solutions</span>
-                  </span>
+                  <span className="login-title-line">Sign in to continue</span>
                 </h1>
-
                 <p className="login-subtitle">
                   <span className="login-subtitle-line" aria-hidden="true" />
                   Enter your 5-digit PIN
@@ -266,10 +254,6 @@ function Login() {
               </div>
             </div>
           </section>
-        </div>
-
-        <div className="login-lexcore">
-          <LexcoreCredit compact />
         </div>
       </div>
     </main>

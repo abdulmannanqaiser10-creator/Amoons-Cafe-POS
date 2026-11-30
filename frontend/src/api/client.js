@@ -173,6 +173,14 @@ export const adminApi = {
     movements: (productId) =>
       api.get(`/admin/inventory/${productId}/movements`).then((r) => r.data),
   },
+  recipes: {
+    list: (params) => api.get("/admin/recipes", { params }).then((r) => r.data),
+    get: (id) => api.get(`/admin/recipes/${id}`).then((r) => r.data),
+    create: (payload) => api.post("/admin/recipes", payload).then((r) => r.data),
+    update: (id, payload) =>
+      api.put(`/admin/recipes/${id}`, payload).then((r) => r.data),
+    remove: (id) => api.delete(`/admin/recipes/${id}`).then((r) => r.data),
+  },
   staff: {
     list: () => api.get("/admin/staff").then((r) => r.data),
     create: (payload) => api.post("/admin/staff", payload).then((r) => r.data),

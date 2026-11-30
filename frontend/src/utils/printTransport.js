@@ -1,7 +1,10 @@
 /**
- * Direct print transport: Capacitor native TCP (Android APK) or local Windows print agent.
- * Never opens a browser print dialog.
+ * Direct silent print transport.
+ * Android APK: native USB → Bluetooth → Network (no dialogs, no extra apps).
+ * Desktop: local Windows print agent (optional). Never opens a browser print dialog.
  */
+
+import { installNativePrintBridge, isAndroidNativePrintReady } from "./nativePrintBridge";
 
 const AGENT_BASE = "http://127.0.0.1:19100";
 const AGENT_TOKEN = "amoons-pos-local";
@@ -23,8 +26,39 @@ function agentHeaders() {
   };
 }
 
+function ensureNative() {
+  installNativePrintBridge();
+  return typeof window !== "undefined" ? window.AmoonsNativePrint : null;
+}
+
+export function isNativePrintAvailable() {
+  if (typeof window === "undefined") return false;
+  installNativePrintBridge();
+  return Boolean(
+    window.AmoonsNativePrint?.print ||
+      window.AmoonsNativePrintRaw?.print ||
+      window.Capacitor?.isNativePlatform?.()
+  );
+}
+
+export async function discoverNativePrinters() {
+  const native = ensureNative();
+  if (!native?.discover) {
+    return { ok: false, printers: [], message: "Native printing is only available in the Amoons Android APK." };
+  }
+  const result = await native.discover();
+  return {
+    ok: Boolean(result?.ok),
+    printers: Array.isArray(result?.printers) ? result.printers : [],
+    message: result?.message || "",
+  };
+}
+
 export async function isLocalAgentAvailable(timeoutMs = 1200) {
   if (typeof window === "undefined") return false;
+  if (isAndroidNativePrintReady() || window.Capacitor?.isNativePlatform?.()) {
+    return false;
+  }
   const controller = new AbortController();
   const timer = window.setTimeout(() => controller.abort(), timeoutMs);
   try {
@@ -43,23 +77,39 @@ export async function isLocalAgentAvailable(timeoutMs = 1200) {
   }
 }
 
-export async function probeNetworkPrinter(host, port = 9100) {
+export async function probeNetworkPrinter(host, port = 9100, transport = "auto") {
+  const native = ensureNative();
+  if (native?.probe) {
+    const result = await native.probe({
+      host: String(host || "").trim(),
+      port: Number(port) || 9100,
+    });
+    if (result?.ok) {
+      return {
+        ok: true,
+        target: result.target || result.transport || "native",
+        via: "native",
+        transport: result.transport || transport,
+        printers: result.printers,
+      };
+    }
+    // Fall through to clearer error when network host was requested.
+    if (String(host || "").trim()) {
+      throw new Error(result?.message || `Printer offline at ${host}:${port}`);
+    }
+    throw new Error(
+      result?.message ||
+        "No USB or Bluetooth printer detected. Connect USB, pair Bluetooth, or enter a printer IP."
+    );
+  }
+
   const ip = String(host || "").trim();
   if (!ip) throw new Error("Enter the printer IP address.");
-
-  // Prefer native bridge inside the Android APK.
-  if (typeof window !== "undefined" && window.AmoonsNativePrint?.probe) {
-    const result = await window.AmoonsNativePrint.probe({ host: ip, port: Number(port) || 9100 });
-    if (!result?.ok) {
-      throw new Error(result?.message || `Printer offline at ${ip}:${port}`);
-    }
-    return { ok: true, target: `${ip}:${Number(port) || 9100}`, via: "native" };
-  }
 
   const agentUp = await isLocalAgentAvailable();
   if (!agentUp) {
     throw new Error(
-      "Local Print Agent is not running. Install print-agent (install.bat) on this PC, or use the Amoons Android APK."
+      "On Android, install the Amoons Soft POS APK for one-click silent printing. On Windows PC, start the optional Local Print Agent only if you are not using the APK."
     );
   }
 
@@ -77,29 +127,52 @@ export async function probeNetworkPrinter(host, port = 9100) {
 }
 
 /**
- * Send ESC/POS bytes to a network printer. Throws if offline — never fakes success.
+ * Send ESC/POS bytes silently. Throws if offline — never fakes success, never opens a dialog.
  */
-export async function printRawToNetwork({ host, port = 9100, bytes }) {
-  const ip = String(host || "").trim();
-  if (!ip) throw new Error("Printer IP address is not configured.");
+export async function printRawToNetwork({
+  host,
+  port = 9100,
+  bytes,
+  transport = "auto",
+} = {}) {
   if (!bytes?.length) throw new Error("Empty print job.");
+  const data = bytesToBase64(bytes);
+  const ip = String(host || "").trim();
+  const mode = String(transport || "auto").toLowerCase();
 
-  if (typeof window !== "undefined" && window.AmoonsNativePrint?.print) {
-    const result = await window.AmoonsNativePrint.print({
+  const native = ensureNative();
+  if (native?.print) {
+    const result = await native.print({
       host: ip,
       port: Number(port) || 9100,
-      data: bytesToBase64(bytes),
+      data,
+      transport: mode,
     });
     if (!result?.ok) {
-      throw new Error(result?.message || "Native print failed. Printer may be offline.");
+      throw new Error(
+        result?.message ||
+          "Native print failed. Connect a USB/Bluetooth printer or set a network IP, then try again."
+      );
     }
-    return { ok: true, via: "native", target: `${ip}:${Number(port) || 9100}` };
+    return {
+      ok: true,
+      via: "native",
+      transport: result.transport || mode,
+      target: result.target || ip || "printer",
+      bytes: result.bytes || bytes.length,
+    };
+  }
+
+  if (!ip) {
+    throw new Error(
+      "Printer is not configured. Use the Amoons Android APK for USB/Bluetooth silent print, or set a network printer IP."
+    );
   }
 
   const agentUp = await isLocalAgentAvailable();
   if (!agentUp) {
     throw new Error(
-      "Cannot reach the Local Print Agent (127.0.0.1:19100). Start it with print-agent\\install.bat, or install the Amoons Android APK for direct printing."
+      "Silent printing needs the Amoons Android APK (USB/Bluetooth/Network) or a running Local Print Agent on this PC."
     );
   }
 
@@ -109,24 +182,17 @@ export async function printRawToNetwork({ host, port = 9100, bytes }) {
     body: JSON.stringify({
       host: ip,
       port: Number(port) || 9100,
-      data: bytesToBase64(bytes),
+      data,
     }),
   });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok || !data.ok) {
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok || !body.ok) {
     throw new Error(
-      data.message ||
-        (data.offline
+      body.message ||
+        (body.offline
           ? `Printer offline at ${ip}:${Number(port) || 9100}`
           : "Print failed")
     );
   }
-  return { ok: true, via: "agent", target: data.target, bytes: data.bytes };
-}
-
-export function isNativePrintAvailable() {
-  return Boolean(
-    typeof window !== "undefined" &&
-      (window.AmoonsNativePrint?.print || window.Capacitor?.isNativePlatform?.())
-  );
+  return { ok: true, via: "agent", target: body.target, bytes: body.bytes };
 }

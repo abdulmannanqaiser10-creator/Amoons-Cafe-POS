@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 
-import ModuleNav from "../components/ModuleNav";
+import PosBackBar from "../components/PosBackBar";
 import {
   ArrowRightIcon,
   BookIcon,
@@ -88,7 +88,7 @@ function Help() {
 
   return (
     <>
-      <ModuleNav />
+      <PosBackBar title="Help Center" subtitle="Guides and support" />
       <main className="mp-help">
         <section className="mp-help-hero">
           <div className="module-title-icon"><SupportIcon /></div>

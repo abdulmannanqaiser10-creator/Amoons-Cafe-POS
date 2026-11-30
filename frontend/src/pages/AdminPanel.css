@@ -116,14 +116,21 @@
   flex: 1 1 auto;
 }
 
-.ad-rail-brand strong {
+.ad-rail-brand--est {
+  justify-content: center;
+}
+
+.ad-rail-brand strong,
+.ad-rail-est {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  color: #fff;
   font-size: 1.0625rem;
-  font-weight: 750;
-  letter-spacing: -0.02em;
+  font-weight: 900;
+  letter-spacing: 0.06em;
   line-height: 1.25;
+  text-transform: uppercase;
 }
 
 .ad-rail-brand small {
@@ -131,6 +138,26 @@
   font-size: 0.875rem;
   font-weight: 600;
   letter-spacing: 0.01em;
+}
+
+.ad-powered-foot {
+  display: flex;
+  justify-content: center;
+  padding: 8px 6px 4px;
+}
+
+.ad-powered-foot .lexcore-credit {
+  color: rgba(255, 255, 255, 0.82);
+  font-size: 0.72rem;
+  font-weight: 700;
+  text-align: center;
+  text-decoration: none;
+}
+
+.ad-powered-foot .lexcore-credit:hover,
+.ad-powered-foot .lexcore-credit:focus-visible {
+  color: #fff;
+  text-decoration: underline;
 }
 
 .ad-collapse-btn {
@@ -728,22 +755,23 @@
 
 .ad-top-lexcore {
   display: none;
-  padding: 8px 12px;
+  align-items: center;
+  padding: 8px 14px;
   border: 1px solid rgba(74, 0, 29, 0.12);
   border-radius: 999px;
   background: linear-gradient(135deg, #fff7fa, #fce8f1);
   color: #4a001d;
-  box-shadow: 0 6px 16px -12px rgba(74, 0, 29, 0.4);
-}
-
-.ad-top-lexcore .lexcore-credit-label {
   font-size: 0.78rem;
+  font-weight: 800;
   letter-spacing: 0.01em;
+  text-decoration: none;
+  box-shadow: 0 6px 16px -12px rgba(74, 0, 29, 0.4);
+  white-space: nowrap;
 }
 
-.ad-top-lexcore em {
-  font-style: normal;
-  font-weight: 900;
+.ad-top-lexcore:hover,
+.ad-top-lexcore:focus-visible {
+  text-decoration: underline;
   color: #9c0a3b;
 }
 
@@ -3299,4 +3327,43 @@
   font-size: 0.92rem;
   font-weight: 650;
   line-height: 1.35;
+}
+
+.ad-recipe-block .ad-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin: 12px 0 16px;
+  align-items: center;
+}
+
+.ad-recipe-block .ad-search {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: min(280px, 100%);
+  padding: 0 12px;
+  border: 1px solid rgba(74, 0, 29, 0.14);
+  border-radius: 12px;
+  background: #fff;
+  min-height: 42px;
+}
+
+.ad-recipe-block .ad-search input {
+  border: 0;
+  outline: none;
+  width: 100%;
+  font: inherit;
+  background: transparent;
+}
+
+@media (max-width: 900px) {
+  .ad-shell,
+  .ad-layout {
+    overflow-x: hidden;
+  }
+
+  .ad-table-wrap {
+    overflow-x: auto;
+  }
 }

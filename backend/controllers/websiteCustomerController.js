@@ -206,21 +206,96 @@ exports.rewards = async (req, res) => {
       return res.status(401).json({ message: "Customer account not found." });
     }
 
-    const history = await db.query(
-      `SELECT e.id, e.points, e.reason, e.note, e.created_at AS "createdAt",
-              o.order_number AS "orderNumber"
-         FROM loyalty_entries e
-         LEFT JOIN orders o ON o.id = e.order_id
-        WHERE e.member_id = $1
-        ORDER BY e.created_at DESC
-        LIMIT 50`,
-      [req.customer.memberId]
-    );
+    const profile = member.rows[0];
+    const { digits } = normalizePhone(profile.phone);
+    const local = digits.startsWith("92") && digits.length === 12
+      ? `0${digits.slice(2)}`
+      : digits;
+
+    const [history, totals, orders] = await Promise.all([
+      db.query(
+        `SELECT e.id, e.points, e.reason, e.note, e.created_at AS "createdAt",
+                o.order_number AS "orderNumber"
+           FROM loyalty_entries e
+           LEFT JOIN orders o ON o.id = e.order_id
+          WHERE e.member_id = $1
+          ORDER BY e.created_at DESC
+          LIMIT 100`,
+        [req.customer.memberId]
+      ),
+      db.query(
+        `SELECT COALESCE(SUM(CASE WHEN points > 0 THEN points ELSE 0 END), 0)::int AS earned,
+                COALESCE(SUM(CASE WHEN points < 0 THEN ABS(points) ELSE 0 END), 0)::int AS redeemed
+           FROM loyalty_entries
+          WHERE member_id = $1`,
+        [req.customer.memberId]
+      ),
+      db.query(
+        `SELECT o.id,
+                o.order_number AS "orderNumber",
+                o.status,
+                o.channel,
+                o.payment_method AS "paymentMethod",
+                o.payment_status AS "paymentStatus",
+                o.subtotal,
+                o.discount_amount AS "discountAmount",
+                o.tax_amount AS "taxAmount",
+                o.total,
+                o.delivery_address AS "deliveryAddress",
+                o.created_at AS "createdAt"
+           FROM orders o
+          WHERE regexp_replace(COALESCE(o.customer_phone, ''), '\\D', '', 'g') IN ($1, $2)
+             OR o.id IN (
+                  SELECT e.order_id
+                    FROM loyalty_entries e
+                   WHERE e.member_id = $3
+                     AND e.order_id IS NOT NULL
+                )
+          ORDER BY o.created_at DESC
+          LIMIT 50`,
+        [digits, local, req.customer.memberId]
+      ),
+    ]);
+
+    const orderIds = orders.rows.map((row) => row.id);
+    let itemsByOrder = {};
+    if (orderIds.length) {
+      const items = await db.query(
+        `SELECT order_id AS "orderId",
+                product_name AS "name",
+                quantity,
+                unit_price AS "unitPrice",
+                line_total AS "lineTotal"
+           FROM order_items
+          WHERE order_id = ANY($1::int[])
+          ORDER BY id`,
+        [orderIds]
+      );
+      itemsByOrder = items.rows.reduce((acc, row) => {
+        if (!acc[row.orderId]) acc[row.orderId] = [];
+        acc[row.orderId].push(row);
+        return acc;
+      }, {});
+    }
+
+    const customer = publicMember(profile);
+    const earned = totals.rows[0]?.earned || 0;
+    const redeemed = totals.rows[0]?.redeemed || 0;
 
     res.json({
-      customer: publicMember(member.rows[0]),
+      customer,
       rewardTiers: REWARD_TIERS,
+      summary: {
+        pointsEarned: earned,
+        pointsRedeemed: redeemed,
+        availableBalance: customer.points || 0,
+        totalOrders: orders.rowCount,
+      },
       history: history.rows,
+      orders: orders.rows.map((order) => ({
+        ...order,
+        items: itemsByOrder[order.id] || [],
+      })),
     });
   } catch (error) {
     serverError(res, error);

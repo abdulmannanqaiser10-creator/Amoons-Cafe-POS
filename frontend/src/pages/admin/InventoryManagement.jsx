@@ -21,6 +21,7 @@ import {
   SearchIcon,
   AlertIcon,
 } from "../../components/Icons";
+import RecipeManagement from "./RecipeManagement";
 
 const DEFAULT_REASONS = ["Opening", "Purchase", "Sale", "Return", "Waste", "Adjustment"];
 
@@ -476,6 +477,8 @@ function InventoryManagement({ onChanged }) {
           )}
         </OmModal>
       )}
+
+      <RecipeManagement onChanged={onChanged} />
     </div>
   );
 }

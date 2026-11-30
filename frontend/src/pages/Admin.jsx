@@ -13,9 +13,8 @@ import StaffManagement from "./admin/StaffManagement";
 import BusinessSettings from "./admin/BusinessSettings";
 import Integrations from "./admin/Integrations";
 import OrderManagement from "./OrderManagement";
-import LexcoreLogo from "../components/LexcoreLogo";
-import LexcoreCredit from "../components/LexcoreCredit";
 import WebsiteOrderAlert from "../components/admin/WebsiteOrderAlert";
+import LexcoreCredit from "../components/LexcoreCredit";
 import { touchCatalogue, useMenu } from "../components/MenuProvider";
 import { adminApi, authApi, companyApi, errorMessage, logoutSession } from "../api/client";
 import {
@@ -219,12 +218,8 @@ function Admin() {
 
       <aside className="ad-rail" aria-label="Admin navigation">
         <div className="ad-rail-head">
-          <span className="ad-rail-logo" aria-hidden="true">
-            <LexcoreLogo showWordmark={false} compact />
-          </span>
-          <span className="ad-rail-brand">
-            <strong className="ad-rail-amoons" title="Amoons">Amoons</strong>
-            <small>Admin Panel</small>
+          <span className="ad-rail-brand ad-rail-brand--est">
+            <strong className="ad-rail-est" title="AMOONS EST.2024">AMOONS EST.2024</strong>
           </span>
           <button
             type="button"
@@ -282,7 +277,9 @@ function Admin() {
             <span className="ad-rail-version">v1.0.0</span>
           </div>
 
-          <p className="ad-powered-foot">Powered By Lexcore Solutions</p>
+          <div className="ad-powered-foot">
+            <LexcoreCredit compact />
+          </div>
         </div>
       </aside>
 

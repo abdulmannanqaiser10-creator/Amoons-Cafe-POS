@@ -1,7 +1,9 @@
 /**
- * ESC/POS encoder for 58/80mm (and custom) thermal printers.
- * Honours printer style settings for Bill and KOT.
+ * ESC/POS encoder for 58/80mm thermal printers.
+ * Bill layout matches the Amoons PRE RECEIPT reference (portrait, 80mm).
  */
+
+import { LEXCORE } from "./branding";
 
 const encoder = typeof TextEncoder !== "undefined" ? new TextEncoder() : null;
 
@@ -52,7 +54,14 @@ function wrap(text, width) {
     if (next.length <= width) current = next;
     else {
       if (current) lines.push(current);
-      current = word.length > width ? word.slice(0, width) : word;
+      if (word.length <= width) current = word;
+      else {
+        for (let i = 0; i < word.length; i += width) {
+          const slice = word.slice(i, i + width);
+          if (i + width < word.length) lines.push(slice);
+          else current = slice;
+        }
+      }
     }
   }
   if (current) lines.push(current);
@@ -66,27 +75,29 @@ function center(text, width) {
   return `${" ".repeat(pad)}${value}`;
 }
 
-function alignPad(text, width, alignment) {
-  const value = String(text || "");
-  if (value.length >= width) return value.slice(0, width);
-  const align = String(alignment || "center").toLowerCase();
-  if (align === "left") return value;
-  if (align === "right") return `${" ".repeat(width - value.length)}${value}`;
-  return center(value, width);
+function leftRight(left, right, width) {
+  const L = String(left ?? "");
+  const R = String(right ?? "");
+  if (L.length + R.length + 1 > width) {
+    const maxRight = Math.min(R.length, Math.max(8, Math.floor(width * 0.45)));
+    const trimmedRight = R.slice(0, maxRight);
+    const maxLeft = Math.max(1, width - trimmedRight.length - 1);
+    return `${L.slice(0, maxLeft)}${" ".repeat(
+      Math.max(1, width - Math.min(L.length, maxLeft) - trimmedRight.length)
+    )}${trimmedRight}`;
+  }
+  return `${L}${" ".repeat(width - L.length - R.length)}${R}`;
+}
+
+function dashed(width) {
+  return "-".repeat(Math.max(16, Math.min(width, width <= 32 ? width : 42)));
 }
 
 function charsForWidth(paperWidthMm) {
   const mm = Number(paperWidthMm) || 80;
   if (mm <= 58) return 32;
-  if (mm >= 100) return Math.min(64, Math.max(42, Math.round(mm * 0.52)));
+  // 80mm ESC/POS Font A ≈ 42–48 cols; 42 keeps portrait alignment stable.
   return 42;
-}
-
-function fontScale(fontSize) {
-  const value = String(fontSize || "large").toLowerCase();
-  if (value === "xlarge") return 0x11;
-  if (value === "small" || value === "normal") return 0x00;
-  return 0x01; // large — double height
 }
 
 function densityCmd(density) {
@@ -109,7 +120,10 @@ function resolveStyle(options = {}) {
     lineSpacing: Number(options.lineSpacing) || 1.35,
     printDensity: options.printDensity || "normal",
     cutPaper: options.cutPaper !== false,
-    businessName: options.businessName || "Amoons",
+    businessName: options.businessName || "AMOONS",
+    businessAddress: options.businessAddress || options.address || "",
+    businessTaxNumber: options.businessTaxNumber || options.taxNumber || "",
+    branchName: options.branchName || options.businessName || "AMOONS",
   };
 }
 
@@ -118,8 +132,290 @@ function feedLines(mm) {
   return Array.from({ length: lines }, () => cmd(0x0a));
 }
 
-function rule(width) {
-  return "-".repeat(Math.min(width, width < 36 ? 24 : 32));
+function formatOrderTime(value) {
+  try {
+    const date = value ? new Date(value) : new Date();
+    if (Number.isNaN(date.getTime())) return String(value || "");
+    const months = [
+      "Jan",
+      "Feb",
+      "Mar",
+      "Apr",
+      "May",
+      "Jun",
+      "Jul",
+      "Aug",
+      "Sep",
+      "Oct",
+      "Nov",
+      "Dec",
+    ];
+    const day = String(date.getDate()).padStart(2, "0");
+    const month = months[date.getMonth()];
+    const year = String(date.getFullYear()).slice(-2);
+    let hours = date.getHours();
+    const minutes = String(date.getMinutes()).padStart(2, "0");
+    const ampm = hours >= 12 ? "PM" : "AM";
+    hours = hours % 12 || 12;
+    return `${day}/${month}/${year}, ${String(hours).padStart(2, "0")}:${minutes} ${ampm}`;
+  } catch {
+    return String(value || "");
+  }
+}
+
+function shortOrderId(order) {
+  const id = String(order?.id || "").replace(/-/g, "");
+  if (id.length >= 8) {
+    return `${id.slice(0, 6).toUpperCase()}-${id.slice(-2).toUpperCase()}`;
+  }
+  return String(order?.orderNumber || "—");
+}
+
+function orderTypeLabel(channel) {
+  const value = String(channel || "").trim();
+  if (!value) return "Takeaway";
+  if (/dine/i.test(value)) return "Dine-In";
+  if (/deliver/i.test(value)) return "Delivery";
+  if (/web/i.test(value)) return "Web";
+  return value;
+}
+
+function tokenLabel(order) {
+  return String(order?.tokenNumber || order?.orderNumber || "—");
+}
+
+function itemDetailLines(item) {
+  const details = [];
+  if (item?.variation) details.push(`- Variation: ${item.variation}`);
+  if (item?.size) details.push(`- Size: ${item.size}`);
+  if (item?.note) details.push(`- ${item.note}`);
+  if (Array.isArray(item?.modifiers)) {
+    item.modifiers.forEach((mod) => {
+      if (mod) details.push(`- ${mod}`);
+    });
+  }
+  if (item?.category && !details.length) {
+    // Keep category as subtle detail only when no richer modifiers exist.
+  }
+  return details;
+}
+
+function pushItemTable(chunks, order, width) {
+  const qtyW = 3;
+  const amtW = 9;
+  const nameW = Math.max(12, width - qtyW - amtW - 2);
+  chunks.push(
+    line(
+      `${"Item / Details".padEnd(nameW).slice(0, nameW)} ${"Qty".padStart(qtyW)} ${"Amount".padStart(amtW)}`
+    )
+  );
+
+  const items = Array.isArray(order?.items) ? order.items : [];
+  let totalQty = 0;
+  for (const item of items) {
+    const qty = Number(item.quantity) || 0;
+    totalQty += qty;
+    const name = String(item.name || "Item");
+    const amount = money(
+      item.lineTotal != null
+        ? item.lineTotal
+        : (Number(item.price) || 0) * qty
+    );
+    const nameLines = wrap(name, nameW);
+    nameLines.forEach((row, index) => {
+      if (index === 0) {
+        chunks.push(
+          line(
+            `${row.padEnd(nameW).slice(0, nameW)} ${String(qty).padStart(qtyW)} ${amount.padStart(amtW)}`
+          )
+        );
+      } else {
+        chunks.push(line(row.padEnd(nameW).slice(0, nameW)));
+      }
+    });
+    itemDetailLines(item).forEach((detail) => {
+      wrap(detail, width).forEach((row) => chunks.push(line(row)));
+    });
+  }
+
+  chunks.push(line(dashed(width)));
+  chunks.push(
+    line(
+      leftRight(
+        `Total Items: ${items.length}`,
+        `Total Qty: ${totalQty}`,
+        width
+      )
+    )
+  );
+}
+
+function buildBill(order, style) {
+  const { width } = style;
+  const chunks = [];
+  const brand = String(style.businessName || "AMOONS").toUpperCase();
+
+  chunks.push(cmd(0x1b, 0x40)); // init
+  chunks.push(cmd(0x1b, 0x74, 0x00)); // code page PC437
+  chunks.push(densityCmd(style.printDensity));
+  chunks.push(...feedLines(style.marginMm));
+
+  // Portrait header — always center
+  chunks.push(cmd(0x1b, 0x61, 0x01));
+  chunks.push(cmd(0x1b, 0x45, 0x01));
+  chunks.push(cmd(0x1d, 0x21, 0x11)); // double width+height
+  chunks.push(line(brand.slice(0, Math.floor(width / 2) || 16)));
+  chunks.push(cmd(0x1d, 0x21, 0x00));
+  chunks.push(cmd(0x1b, 0x45, 0x01));
+  chunks.push(line("PRE RECEIPT"));
+  chunks.push(cmd(0x1b, 0x45, 0x01));
+  chunks.push(line(`Token #: ${tokenLabel(order)}`));
+  chunks.push(cmd(0x1b, 0x45, 0x00));
+  chunks.push(line(dashed(width)));
+
+  // Meta — left aligned label / right value
+  chunks.push(cmd(0x1b, 0x61, 0x00));
+  const metaRows = [
+    ["Branch Name", style.branchName || brand],
+    ["Order ID", shortOrderId(order)],
+    ["Order Time", formatOrderTime(order?.createdAt)],
+    ["Order Type", orderTypeLabel(order?.channel)],
+    ["Payment Type", order?.paymentMethod || "—"],
+  ];
+  if (order?.paymentGateway) {
+    metaRows.push(["Payment Gateway", order.paymentGateway]);
+  }
+  metaRows.push(["Channel", order?.printChannel || order?.channelSource || "POS APP"]);
+  metaRows.push([
+    "Customer Name",
+    order?.customerName || order?.customerPhone || "Guest",
+  ]);
+  metaRows.push([
+    "Customer Address",
+    order?.deliveryAddress || order?.customerAddress || "Guest",
+  ]);
+
+  metaRows.forEach(([label, value]) => {
+    const rows = wrap(String(value ?? ""), Math.max(10, width - label.length - 1));
+    rows.forEach((row, index) => {
+      if (index === 0) chunks.push(line(leftRight(label, row, width)));
+      else chunks.push(line(leftRight("", row, width)));
+    });
+  });
+
+  chunks.push(line(dashed(width)));
+  pushItemTable(chunks, order, width);
+
+  // Totals — right-leaning professional block
+  chunks.push(cmd(0x1b, 0x61, 0x00));
+  chunks.push(line(leftRight("Sub Total", money(order?.subtotal), width)));
+  if (Number(order?.discountAmount) > 0) {
+    chunks.push(
+      line(leftRight("Discount", `-${money(order.discountAmount)}`, width))
+    );
+  }
+  const taxAmount = Number(order?.taxTotal ?? order?.taxAmount) || 0;
+  const taxRate = Number(order?.taxRate) || 0;
+  if (taxAmount > 0) {
+    const taxLabel = taxRate > 0 ? `Excl. Tax (${taxRate.toFixed(1)}%)` : "Excl. Tax";
+    chunks.push(line(leftRight(taxLabel, money(taxAmount), width)));
+  }
+  chunks.push(cmd(0x1b, 0x45, 0x01));
+  chunks.push(cmd(0x1d, 0x21, 0x01)); // double height for grand total
+  chunks.push(
+    line(leftRight("Grand Total", `Rs ${money(order?.total)}`, width))
+  );
+  chunks.push(cmd(0x1d, 0x21, 0x00));
+  chunks.push(cmd(0x1b, 0x45, 0x00));
+
+  chunks.push(line(dashed(width)));
+  chunks.push(cmd(0x1b, 0x61, 0x00));
+  if (style.businessAddress) {
+    wrap(`Address: ${style.businessAddress}`, width).forEach((row) =>
+      chunks.push(line(row))
+    );
+  }
+  if (style.businessTaxNumber) {
+    wrap(`SNTN ${style.businessTaxNumber}`, width).forEach((row) =>
+      chunks.push(line(row))
+    );
+  }
+
+  // Vendor footer (Lexcore)
+  chunks.push(cmd(0x1b, 0x61, 0x01));
+  chunks.push(cmd(0x1b, 0x45, 0x01));
+  chunks.push(line(LEXCORE.poweredBy));
+  chunks.push(cmd(0x1b, 0x45, 0x00));
+  chunks.push(line(`Email: ${LEXCORE.email}`));
+  chunks.push(line(`Phone: ${LEXCORE.phone}`));
+  chunks.push(line(LEXCORE.url.replace(/^https?:\/\//, "")));
+
+  if (order?.srbInvoiceId) {
+    chunks.push(line(dashed(width)));
+    chunks.push(line(`SRB ${order.srbInvoiceId}`));
+  }
+
+  // Skip TEST-PRINT style notes on real receipts; only print cashier notes.
+  const note = String(order?.note || "").trim();
+  if (note && !/printer settings test/i.test(note) && !/^direct print/i.test(note)) {
+    chunks.push(cmd(0x1b, 0x61, 0x00));
+    chunks.push(line(dashed(width)));
+    wrap(`Note: ${note}`, width).forEach((row) => chunks.push(line(row)));
+  }
+
+  chunks.push(...feedLines(Math.max(style.marginMm, 4)));
+  chunks.push(cmd(0x0a), cmd(0x0a));
+  if (style.cutPaper) chunks.push(cmd(0x1d, 0x56, 0x00));
+  return concat(chunks);
+}
+
+function buildKot(order, style) {
+  const { width } = style;
+  const chunks = [];
+  chunks.push(cmd(0x1b, 0x40));
+  chunks.push(densityCmd(style.printDensity));
+  chunks.push(...feedLines(style.marginMm));
+  chunks.push(cmd(0x1b, 0x61, 0x01));
+  chunks.push(cmd(0x1b, 0x45, 0x01));
+  chunks.push(cmd(0x1d, 0x21, 0x11));
+  chunks.push(line("KITCHEN TICKET"));
+  chunks.push(cmd(0x1d, 0x21, 0x00));
+  chunks.push(line(`Token #: ${tokenLabel(order)}`));
+  chunks.push(line(orderTypeLabel(order?.channel)));
+  chunks.push(line(dashed(width)));
+  chunks.push(cmd(0x1b, 0x61, 0x00));
+
+  for (const item of order?.items || []) {
+    const qty = Number(item.quantity) || 0;
+    const name = String(item.name || "Item");
+    chunks.push(cmd(0x1b, 0x45, 0x01));
+    chunks.push(cmd(0x1d, 0x21, 0x11));
+    wrap(`${qty} x ${name}`, width).forEach((row) => chunks.push(line(row)));
+    chunks.push(cmd(0x1d, 0x21, 0x00));
+    chunks.push(cmd(0x1b, 0x45, 0x00));
+    itemDetailLines(item).forEach((detail) => {
+      wrap(detail, width).forEach((row) => chunks.push(line(row)));
+    });
+    chunks.push(cmd(0x0a));
+  }
+
+  if (order?.customerName || order?.customerPhone) {
+    chunks.push(line(dashed(width)));
+    wrap(
+      `Customer: ${order.customerName || order.customerPhone}`,
+      width
+    ).forEach((row) => chunks.push(line(row)));
+  }
+  if (order?.cashierLabel) {
+    wrap(String(order.cashierLabel), width).forEach((row) => chunks.push(line(row)));
+  }
+
+  chunks.push(cmd(0x1b, 0x61, 0x01));
+  chunks.push(line(formatOrderTime(order?.createdAt)));
+  chunks.push(...feedLines(Math.max(style.marginMm, 4)));
+  chunks.push(cmd(0x0a), cmd(0x0a));
+  if (style.cutPaper) chunks.push(cmd(0x1d, 0x56, 0x00));
+  return concat(chunks);
 }
 
 /**
@@ -129,114 +425,47 @@ function rule(width) {
  */
 export function buildEscPos(kind, order, options = {}) {
   const style = resolveStyle(options);
-  const { width } = style;
-  const isKot = kind === "kot";
-  const chunks = [];
-  const pad = (text) => alignPad(text, width, style.alignment);
-  const scale = fontScale(style.fontSize);
-
-  chunks.push(cmd(0x1b, 0x40));
-  chunks.push(densityCmd(style.printDensity));
-  chunks.push(...feedLines(style.marginMm));
-  chunks.push(cmd(0x1b, 0x61, style.alignment === "left" ? 0 : style.alignment === "right" ? 2 : 1));
-  if (style.boldText) chunks.push(cmd(0x1b, 0x45, 0x01));
-
-  chunks.push(cmd(0x1d, 0x21, 0x11));
-  chunks.push(line(isKot ? "KITCHEN TICKET" : style.businessName));
-  chunks.push(cmd(0x1d, 0x21, scale));
-  chunks.push(line(String(order?.orderNumber || "ORDER")));
-  chunks.push(cmd(0x1d, 0x21, 0x00));
-  chunks.push(line(pad(rule(width))));
-
-  const meta = [];
-  if (order?.channel) meta.push(String(order.channel));
-  if (!isKot && order?.paymentMethod) meta.push(String(order.paymentMethod));
-  if (!isKot && order?.status) meta.push(String(order.status));
-  if (isKot && (order?.customerPhone || order?.customerName)) {
-    meta.push(String(order.customerPhone || order.customerName));
-  }
-  if (order?.cashierLabel) meta.push(String(order.cashierLabel));
-  meta.forEach((bit) => {
-    wrap(bit, width).forEach((row) => chunks.push(line(pad(row))));
-  });
-  chunks.push(line(pad(rule(width))));
-
-  for (const item of order?.items || []) {
-    const qty = Number(item.quantity) || 0;
-    const name = String(item.name || "Item");
-    if (isKot) {
-      chunks.push(cmd(0x1b, 0x45, 0x01));
-      chunks.push(cmd(0x1d, 0x21, style.fontSize === "normal" ? 0x01 : 0x11));
-      wrap(`${qty} x ${name}`, width).forEach((row) => chunks.push(line(pad(row))));
-      chunks.push(cmd(0x1d, 0x21, 0x00));
-      if (item.category) {
-        wrap(String(item.category), width).forEach((row) => chunks.push(line(pad(row))));
-      }
-      chunks.push(cmd(0x0a));
-      continue;
-    }
-    if (style.boldText) chunks.push(cmd(0x1b, 0x45, 0x01));
-    wrap(`${qty} x ${name}`, width).forEach((row) => chunks.push(line(pad(row))));
-    const price = Number(item.lineTotal ?? Number(item.price) * qty) || 0;
-    chunks.push(line(pad(money(price))));
-    chunks.push(cmd(0x0a));
-  }
-
-  chunks.push(line(pad(rule(width))));
-
-  if (!isKot) {
-    if (style.boldText) chunks.push(cmd(0x1b, 0x45, 0x01));
-    chunks.push(line(pad(`Subtotal  ${money(order?.subtotal)}`)));
-    if (Number(order?.discountAmount) > 0) {
-      chunks.push(line(pad(`Discount  -${money(order.discountAmount)}`)));
-    }
-    if (Number(order?.taxTotal ?? order?.taxAmount) > 0) {
-      const label = order?.taxRate ? `Tax ${order.taxRate}%` : "Tax";
-      chunks.push(
-        line(pad(`${label}  ${money(order.taxTotal ?? order.taxAmount)}`))
-      );
-    }
-    chunks.push(cmd(0x1d, 0x21, 0x11));
-    chunks.push(cmd(0x1b, 0x45, 0x01));
-    chunks.push(line(pad(`TOTAL  ${money(order?.total)}`)));
-    chunks.push(cmd(0x1d, 0x21, 0x00));
-  }
-
-  if (order?.note) {
-    chunks.push(line(pad(rule(width))));
-    wrap(`Note: ${order.note}`, width).forEach((row) => chunks.push(line(pad(row))));
-  }
-
-  if (order?.srbInvoiceId && !isKot) {
-    chunks.push(line(pad(rule(width))));
-    chunks.push(line(pad(`SRB ${order.srbInvoiceId}`)));
-  }
-
-  chunks.push(cmd(0x1b, 0x61, 0x01));
-  if (style.boldText) chunks.push(cmd(0x1b, 0x45, 0x01));
-  chunks.push(line(new Date().toLocaleString("en-GB")));
-  if (!isKot) chunks.push(line("Thank you"));
-  chunks.push(...feedLines(style.marginMm));
-  chunks.push(cmd(0x0a), cmd(0x0a));
-  if (style.cutPaper) chunks.push(cmd(0x1d, 0x56, 0x00));
-  return concat(chunks);
+  if (kind === "kot") return buildKot(order, style);
+  return buildBill(order, style);
 }
 
 export function buildEscPosTest(paperWidth = 80, style = {}) {
   return buildEscPos(
     "bill",
     {
-      orderNumber: "TEST-PRINT",
-      channel: "Dine-In",
-      paymentMethod: "Cash",
+      id: "6e837f60-aaaa-bbbb-cccc-ddddeeeeffff",
+      orderNumber: "A-3300-1",
+      tokenNumber: "A-3300-1",
+      channel: "Takeaway",
+      paymentMethod: "Card",
+      paymentGateway: "Meezan Bank",
       status: "Completed",
-      items: [{ name: "Test item", quantity: 1, price: 100, lineTotal: 100 }],
-      subtotal: 100,
-      taxAmount: 15,
-      taxRate: 15,
-      total: 115,
-      note: "Direct print agent test",
+      customerName: "Guest",
+      deliveryAddress: "Guest",
+      createdAt: new Date().toISOString(),
+      items: [
+        {
+          name: "Cappuccino",
+          quantity: 3,
+          price: 550,
+          lineTotal: 1650,
+          variation: "Normal milk",
+        },
+      ],
+      subtotal: 1650,
+      taxAmount: 132,
+      taxTotal: 132,
+      taxRate: 8,
+      total: 1782,
     },
-    { paperWidth, businessName: "Printer Test", ...style }
+    {
+      paperWidth,
+      businessName: "AMOONS",
+      branchName: "Amoons-Branch",
+      businessAddress:
+        "Shop 2 building 54C Zulfiqar & Al Murtaza Commercial Area Phase 8",
+      businessTaxNumber: "S7927836-6",
+      ...style,
+    }
   );
 }

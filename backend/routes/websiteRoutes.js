@@ -2,6 +2,7 @@ const express = require("express");
 const router = express.Router();
 const websiteOrders = require("../controllers/websiteOrderController");
 const websiteCustomers = require("../controllers/websiteCustomerController");
+const websiteMenu = require("../controllers/websiteMenuController");
 const {
   requireWebsiteKey,
   optionalCustomer,
@@ -9,6 +10,8 @@ const {
 } = require("../middleware/websiteAuth");
 
 router.use(requireWebsiteKey);
+
+router.get("/menu", websiteMenu.menu);
 
 router.post("/customer/register", websiteCustomers.register);
 router.get("/customer/me", requireCustomer, websiteCustomers.me);

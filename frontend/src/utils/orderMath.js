@@ -157,7 +157,14 @@ export function validateDiscount(discount, subtotal) {
  * Mirrors the rules the orders API enforces, so the operator sees the problem
  * before the request round-trips.
  */
-export function validateOrder({ items, channel, deliveryAddress, amountPaid, total }) {
+export function validateOrder({
+  items,
+  channel,
+  deliveryAddress,
+  tableNumber,
+  amountPaid,
+  total,
+}) {
   const errors = {};
 
   if (!items || items.length === 0) {
@@ -168,8 +175,19 @@ export function validateOrder({ items, channel, deliveryAddress, amountPaid, tot
     errors.items = "Every item needs a quantity of at least 1.";
   }
 
+  if (!channel) {
+    errors.channel = "Select Dine In, Takeaway, or Delivery.";
+  }
+
   if (DELIVERY_CHANNELS.includes(channel) && !String(deliveryAddress || "").trim()) {
     errors.deliveryAddress = "A delivery address is required for this channel.";
+  }
+
+  if (channel === "Dine-In") {
+    const table = Math.trunc(Number(tableNumber));
+    if (!Number.isInteger(table) || table < 1) {
+      errors.tableNumber = "Select a table for dine-in orders.";
+    }
   }
 
   if (parseAmount(amountPaid) > Number(total)) {

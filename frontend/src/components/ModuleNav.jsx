@@ -2,8 +2,6 @@ import { useEffect, useState } from "react";
 import { NavLink, useNavigate } from "react-router-dom";
 
 import { authApi, errorMessage, logoutSession } from "../api/client";
-import LexcoreLogo from "./LexcoreLogo";
-import LexcoreCredit from "./LexcoreCredit";
 import {
   getDisplayPreferences,
   saveDisplayPreferences,
@@ -157,15 +155,12 @@ export default function ModuleNav() {
           >
             Logout
           </button>
-          <div className="module-sidebar-foot">
-            <LexcoreCredit className="dash-lexcore-credit" compact />
-          </div>
         </aside>
       ) : null}
 
       <div className="module-identity">
-        <span className="module-lexcore" title="Lexcore Solutions">
-          <LexcoreLogo compact />
+        <span className="module-est-mark" title="AMOONS EST.2024">
+          AMOONS EST.2024
         </span>
         <span className="module-online"><i /> Online</span>
         <time dateTime={now.toISOString()}>

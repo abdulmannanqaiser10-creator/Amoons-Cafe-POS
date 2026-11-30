@@ -7,7 +7,7 @@ import {
   reversalsApi,
   shiftsApi,
 } from "../api/client";
-import ModuleNav from "../components/ModuleNav";
+import PosBackBar from "../components/PosBackBar";
 import OmModal from "../components/orders/OmModal";
 import {
   AlertIcon,
@@ -384,7 +384,7 @@ function ShiftReport() {
 
   return (
     <>
-      <ModuleNav />
+      <PosBackBar title="Shift Report" subtitle="Open, close, and review shifts" />
       <main className="om-page mp-page mp-shifts">
         <header className="om-head">
           <div className="module-title-icon"><CalendarIcon /></div>

@@ -258,6 +258,7 @@ function mapOrder(row) {
     riderName: row.rider_name || "",
     riderPhone: row.rider_phone || "",
     deliveryAddress: row.delivery_address || "",
+    tableNumber: row.table_number != null ? Number(row.table_number) : null,
     createdBy: row.created_by,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
@@ -657,9 +658,19 @@ exports.create = async (req, res) => {
     const riderPhone = String(body.riderPhone ?? "").trim().slice(0, 40);
     const deliveryAddress = String(body.deliveryAddress ?? "").trim();
     const note = String(body.note ?? "").trim();
+    const tableNumberRaw = body.tableNumber;
+    const tableNumber =
+      tableNumberRaw == null || tableNumberRaw === ""
+        ? null
+        : Math.trunc(Number(tableNumberRaw));
 
     if (DELIVERY_CHANNELS.includes(channel) && !deliveryAddress) {
       return badRequest(res, "A delivery address is required for this channel");
+    }
+    if (channel === "Dine-In") {
+      if (!Number.isInteger(tableNumber) || tableNumber < 1 || tableNumber > 99) {
+        return badRequest(res, "Select a table number for dine-in orders");
+      }
     }
 
     const client = await db.connect();
@@ -699,11 +710,11 @@ exports.create = async (req, res) => {
            (order_number, customer_name, customer_phone, channel, status, payment_method,
             payment_status, amount_paid, subtotal, discount_amount, discount_type, discount_percent,
             discount_after_tax, tax_rate, tax_amount, total,
-            note, rider_name, rider_phone, delivery_address, created_by)
+            note, rider_name, rider_phone, delivery_address, table_number, created_by)
          VALUES (
            'ORD-' || to_char(now(), 'YYMMDD') || '-' ||
              lpad(nextval('order_number_seq')::text, 5, '0'),
-           $1, $2, $3, 'Pending', $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19
+           $1, $2, $3, 'Pending', $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20
          )
          RETURNING id`,
         [
@@ -725,6 +736,7 @@ exports.create = async (req, res) => {
           riderName || null,
           riderPhone || null,
           deliveryAddress || null,
+          channel === "Dine-In" ? tableNumber : null,
           req.user?.id ?? null,
         ]
       );
@@ -836,8 +848,22 @@ exports.update = async (req, res) => {
         ? existing.note
         : String(body.note).trim();
 
+    let tableNumber =
+      body.tableNumber === undefined
+        ? existing.tableNumber
+        : body.tableNumber == null || body.tableNumber === ""
+          ? null
+          : Math.trunc(Number(body.tableNumber));
+
     if (DELIVERY_CHANNELS.includes(channel) && !deliveryAddress) {
       return badRequest(res, "A delivery address is required for this channel");
+    }
+    if (channel === "Dine-In") {
+      if (!Number.isInteger(tableNumber) || tableNumber < 1 || tableNumber > 99) {
+        return badRequest(res, "Select a table number for dine-in orders");
+      }
+    } else {
+      tableNumber = null;
     }
 
     const client = await db.connect();
@@ -922,8 +948,9 @@ exports.update = async (req, res) => {
                 rider_name       = $15,
                 rider_phone      = $16,
                 delivery_address = $17,
+                table_number     = $18,
                 updated_at       = now()
-          WHERE id = $18`,
+          WHERE id = $19`,
         [
           customerName || null,
           customerPhone || null,
@@ -942,6 +969,7 @@ exports.update = async (req, res) => {
           riderName || null,
           riderPhone || null,
           deliveryAddress || null,
+          tableNumber,
           existing.id,
         ]
       );

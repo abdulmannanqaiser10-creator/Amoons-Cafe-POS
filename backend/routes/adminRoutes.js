@@ -3,6 +3,7 @@ const router = express.Router();
 
 const catalog = require("../controllers/catalogController");
 const inventory = require("../controllers/inventoryController");
+const recipes = require("../controllers/recipeController");
 const staff = require("../controllers/staffController");
 const loyalty = require("../controllers/loyaltyController");
 const customers = require("../controllers/customerController");
@@ -31,6 +32,13 @@ router.get("/inventory", inventory.list);
 router.get("/inventory/:productId/movements", inventory.movements);
 router.post("/inventory/:productId/adjust", inventory.adjust);
 router.put("/inventory/:productId", inventory.updateItem);
+
+/* Recipes */
+router.get("/recipes", recipes.list);
+router.get("/recipes/:id", recipes.get);
+router.post("/recipes", recipes.create);
+router.put("/recipes/:id", recipes.update);
+router.delete("/recipes/:id", recipes.remove);
 
 /* Staff */
 router.get("/staff", staff.list);

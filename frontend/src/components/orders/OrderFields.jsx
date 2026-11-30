@@ -17,6 +17,7 @@ export default function OrderFields({
   errors = {},
   showAmount = true,
   showNote = true,
+  showChannel = true,
 }) {
   const isDelivery = DELIVERY_CHANNELS.includes(value.channel);
   const paid = parseAmount(value.amountPaid);
@@ -90,25 +91,34 @@ export default function OrderFields({
 
   return (
     <div className="om-fields">
-      <div className="om-field">
-        <span className="om-label">Order channel</span>
+      {showChannel ? (
+        <div className="om-field">
+          <span className="om-label">Order channel</span>
 
-        <div className="om-chipset" role="group" aria-label="Order channel">
-          {channelOptions.map((channel) => (
-            <button
-              key={channel}
-              type="button"
-              className={`om-choice${
-                value.channel === channel ? " om-choice--on" : ""
-              }`}
-              aria-pressed={value.channel === channel}
-              onClick={() => onChange({ channel })}
-            >
-              {channel}
-            </button>
-          ))}
+          <div className="om-chipset" role="group" aria-label="Order channel">
+            {channelOptions.map((channel) => (
+              <button
+                key={channel}
+                type="button"
+                className={`om-choice${
+                  value.channel === channel ? " om-choice--on" : ""
+                }`}
+                aria-pressed={value.channel === channel}
+                onClick={() => onChange({ channel })}
+              >
+                {channel}
+              </button>
+            ))}
+          </div>
         </div>
-      </div>
+      ) : null}
+
+      {value.channel === "Dine-In" && value.tableNumber ? (
+        <div className="om-field">
+          <span className="om-label">Table</span>
+          <p className="om-hint om-loyalty-hint">Table {value.tableNumber}</p>
+        </div>
+      ) : null}
 
       <div className="om-field om-field--half">
         <label className="om-label" htmlFor="om-customer-phone">
