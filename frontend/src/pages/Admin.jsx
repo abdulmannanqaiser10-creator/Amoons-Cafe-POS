@@ -16,6 +16,7 @@ import Integrations from "./admin/Integrations";
 import OrderManagement from "./OrderManagement";
 import WebsiteOrderAlert from "../components/admin/WebsiteOrderAlert";
 import LexcoreCredit from "../components/LexcoreCredit";
+import AmoonsMark from "../components/AmoonsMark";
 import { touchCatalogue, useMenu } from "../components/MenuProvider";
 import { adminApi, authApi, companyApi, errorMessage, logoutSession } from "../api/client";
 import {
@@ -55,7 +56,7 @@ const NAV_GROUPS = [
   },
   {
     label: "Inventory",
-    items: [{ to: "/admin/inventory", label: "Inventory Hub", Glyph: BagIcon }],
+    items: [{ to: "/admin/inventory", label: "Inventory", Glyph: BagIcon }],
   },
   {
     label: "Operations",
@@ -74,6 +75,31 @@ const NAV_GROUPS = [
     ],
   },
 ];
+
+const PAGE_META = [
+  { match: /^\/admin\/?$/, title: "Dashboard", crumb: "Overview" },
+  { match: /^\/admin\/orders/, title: "Orders", crumb: "Overview" },
+  { match: /^\/admin\/reports/, title: "Reports", crumb: "Overview" },
+  { match: /^\/admin\/menu/, title: "Menu Items", crumb: "Catalogue" },
+  { match: /^\/admin\/categories/, title: "Categories", crumb: "Catalogue" },
+  { match: /^\/admin\/recipes/, title: "Recipe Management", crumb: "Catalogue" },
+  { match: /^\/admin\/inventory/, title: "Inventory Management", crumb: "Inventory" },
+  { match: /^\/admin\/tables/, title: "Tables", crumb: "Operations" },
+  { match: /^\/admin\/customers/, title: "Customers", crumb: "Operations" },
+  { match: /^\/admin\/rewards/, title: "Rewards", crumb: "Operations" },
+  { match: /^\/admin\/staff/, title: "Staff", crumb: "Operations" },
+  { match: /^\/admin\/settings/, title: "Settings", crumb: "System" },
+  { match: /^\/admin\/integrations/, title: "Integrations", crumb: "System" },
+];
+
+function resolvePageMeta(pathname) {
+  return (
+    PAGE_META.find((entry) => entry.match.test(pathname)) || {
+      title: "Admin",
+      crumb: "Amoon's Cafe",
+    }
+  );
+}
 
 function MenuGlyph({ open }) {
   return (
@@ -232,6 +258,8 @@ function Admin() {
     return reload();
   };
 
+  const pageMeta = resolvePageMeta(location.pathname);
+
   const submitSearch = (event) => {
     event.preventDefault();
     const value = query.trim();
@@ -252,9 +280,13 @@ function Admin() {
 
       <aside className="ad-rail" aria-label="Admin navigation">
         <div className="ad-rail-head">
-          <span className="ad-rail-brand ad-rail-brand--est">
-            <strong className="ad-rail-est" title="AMOONS EST.2024">AMOONS EST.2024</strong>
-          </span>
+          <div className="ad-rail-brand-wrap" title={brandName}>
+            <AmoonsMark className="ad-rail-mark" />
+            <span className="ad-rail-brand ad-rail-brand--est">
+              <strong className="ad-rail-est">{brandName}</strong>
+              <small>Admin Panel</small>
+            </span>
+          </div>
           <button
             type="button"
             className="ad-rail-close"
@@ -334,12 +366,23 @@ function Admin() {
             <MenuGlyph open={navOpen} />
           </button>
 
+          <div className="ad-top-titleblock">
+            <nav className="ad-breadcrumb" aria-label="Breadcrumb">
+              <span>Amoon's Cafe</span>
+              <span aria-hidden="true">/</span>
+              <span>{pageMeta.crumb}</span>
+              <span aria-hidden="true">/</span>
+              <strong>{pageMeta.title}</strong>
+            </nav>
+            <h1 className="ad-top-page-title">{pageMeta.title}</h1>
+          </div>
+
           <form className="ad-top-search" role="search" onSubmit={submitSearch}>
             <SearchIcon aria-hidden="true" />
             <input
               ref={searchRef}
               type="search"
-              placeholder="Search anything… (e.g. orders, menu items)"
+              placeholder="Search menu items…"
               aria-label="Search menu items"
               value={query}
               onChange={(event) => setQuery(event.target.value)}
@@ -350,8 +393,6 @@ function Admin() {
           </form>
 
           <div className="ad-top-actions">
-            <LexcoreCredit className="ad-top-lexcore" compact />
-
             <NavLink
               className="ad-top-notice"
               to={alerts > 0 ? "/admin/inventory" : "/admin#needs-attention"}

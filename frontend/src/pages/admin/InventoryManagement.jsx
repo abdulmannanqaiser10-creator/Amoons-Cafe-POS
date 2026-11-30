@@ -361,10 +361,10 @@ function InventoryManagement({ onChanged }) {
   }
 
   return (
-    <div className="ad-page">
+    <div className="ad-page ad-page--inventory">
       <AdHead
         title="Inventory Management"
-        sub={`${summary.totalIngredients} ingredients · ${summary.lowStockItems} low · ${summary.outOfStockItems} out · ${formatMoney(summary.totalInventoryValue)} value`}
+        sub="Track ingredients, stock movements, purchases, and suppliers in one place."
         actions={<AdRefresh onClick={reload} busy={false} />}
       />
 
@@ -373,13 +373,13 @@ function InventoryManagement({ onChanged }) {
         <p className="ad-error-text">{errors}</p>
       ) : null}
 
-      <div className="ad-toolbar ad-inv-tabs" role="tablist">
+      <div className="ad-segment" role="tablist" aria-label="Inventory sections">
         {TABS.map((entry) => (
           <button
             key={entry.key}
             type="button"
             role="tab"
-            className={`om-btn ${tab === entry.key ? "om-btn--primary" : "om-btn--ghost"}`}
+            className={`ad-segment-btn${tab === entry.key ? " ad-segment-btn--on" : ""}`}
             aria-selected={tab === entry.key}
             onClick={() => setTab(entry.key)}
           >
@@ -390,40 +390,40 @@ function InventoryManagement({ onChanged }) {
 
       {tab === "dashboard" ? (
         <>
-          <section className="om-cards" aria-label="Inventory summary">
-            <article className="om-card om-card--neutral">
-              <span className="om-card-icon"><BagIcon /></span>
-              <div className="om-card-body">
-                <span className="om-card-label">Total ingredients</span>
-                <span className="om-card-value">{summary.totalIngredients}</span>
+          <section className="ad-stat-grid" aria-label="Inventory summary">
+            <article className="ad-stat ad-stat--brand">
+              <span className="ad-stat-icon"><BagIcon /></span>
+              <div>
+                <span className="ad-stat-label">Total ingredients</span>
+                <strong className="ad-stat-value">{summary.totalIngredients}</strong>
               </div>
             </article>
-            <article className="om-card om-card--neutral">
-              <span className="om-card-icon"><BagIcon /></span>
-              <div className="om-card-body">
-                <span className="om-card-label">Available stock</span>
-                <span className="om-card-value">{summary.availableStock}</span>
+            <article className="ad-stat ad-stat--sky">
+              <span className="ad-stat-icon"><BagIcon /></span>
+              <div>
+                <span className="ad-stat-label">Available stock</span>
+                <strong className="ad-stat-value">{summary.availableStock}</strong>
               </div>
             </article>
-            <article className={`om-card om-card--${summary.lowStockItems > 0 ? "amber" : "neutral"}`}>
-              <span className="om-card-icon"><AlertIcon /></span>
-              <div className="om-card-body">
-                <span className="om-card-label">Low stock</span>
-                <span className="om-card-value">{summary.lowStockItems}</span>
+            <article className={`ad-stat ${summary.lowStockItems > 0 ? "ad-stat--warn" : "ad-stat--sky"}`}>
+              <span className="ad-stat-icon"><AlertIcon /></span>
+              <div>
+                <span className="ad-stat-label">Low stock</span>
+                <strong className="ad-stat-value">{summary.lowStockItems}</strong>
               </div>
             </article>
-            <article className={`om-card om-card--${summary.outOfStockItems > 0 ? "rose" : "neutral"}`}>
-              <span className="om-card-icon"><AlertIcon /></span>
-              <div className="om-card-body">
-                <span className="om-card-label">Out of stock</span>
-                <span className="om-card-value">{summary.outOfStockItems}</span>
+            <article className={`ad-stat ${summary.outOfStockItems > 0 ? "ad-stat--danger" : "ad-stat--sky"}`}>
+              <span className="ad-stat-icon"><AlertIcon /></span>
+              <div>
+                <span className="ad-stat-label">Out of stock</span>
+                <strong className="ad-stat-value">{summary.outOfStockItems}</strong>
               </div>
             </article>
-            <article className="om-card om-card--neutral">
-              <span className="om-card-icon"><BagIcon /></span>
-              <div className="om-card-body">
-                <span className="om-card-label">Inventory value</span>
-                <span className="om-card-value">{formatMoney(summary.totalInventoryValue)}</span>
+            <article className="ad-stat ad-stat--brand">
+              <span className="ad-stat-icon"><BagIcon /></span>
+              <div>
+                <span className="ad-stat-label">Inventory value</span>
+                <strong className="ad-stat-value">{formatMoney(summary.totalInventoryValue)}</strong>
               </div>
             </article>
           </section>

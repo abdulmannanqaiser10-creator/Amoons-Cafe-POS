@@ -194,34 +194,74 @@ function RecipeManagement({ onChanged }) {
     ingredientsUsed: 0,
   };
 
+  const avgCost = useMemo(() => {
+    if (!recipes.length) return 0;
+    const total = recipes.reduce((sum, row) => sum + (Number(row.estimatedCost) || 0), 0);
+    return total / recipes.length;
+  }, [recipes]);
+
+  const recentRecipes = useMemo(() => {
+    return [...recipes]
+      .sort((a, b) => String(b.updatedAt || "").localeCompare(String(a.updatedAt || "")))
+      .slice(0, 3);
+  }, [recipes]);
+
   return (
-    <div className="ad-page">
+    <div className="ad-page ad-page--recipes">
       <AdHead
         title="Recipe Management"
-        sub="Link menu items to ingredients. Completing an order deducts recipe quantities once."
+        sub="Connect menu items to ingredients. Completed orders deduct stock once automatically."
         actions={<AdRefresh onClick={reload} busy={status === "loading"} />}
       />
 
-      <section className="om-cards" aria-label="Recipe summary">
-        <article className="om-card om-card--neutral">
-          <div className="om-card-body">
-            <span className="om-card-label">Total recipes</span>
-            <span className="om-card-value">{summary.totalRecipes}</span>
+      <section className="ad-stat-grid" aria-label="Recipe summary">
+        <article className="ad-stat ad-stat--brand">
+          <div>
+            <span className="ad-stat-label">Total recipes</span>
+            <strong className="ad-stat-value">{summary.totalRecipes}</strong>
           </div>
         </article>
-        <article className="om-card om-card--neutral">
-          <div className="om-card-body">
-            <span className="om-card-label">Active</span>
-            <span className="om-card-value">{summary.activeRecipes}</span>
+        <article className="ad-stat ad-stat--sky">
+          <div>
+            <span className="ad-stat-label">Active recipes</span>
+            <strong className="ad-stat-value">{summary.activeRecipes}</strong>
           </div>
         </article>
-        <article className="om-card om-card--neutral">
-          <div className="om-card-body">
-            <span className="om-card-label">Ingredients used</span>
-            <span className="om-card-value">{summary.ingredientsUsed}</span>
+        <article className="ad-stat ad-stat--sky">
+          <div>
+            <span className="ad-stat-label">Ingredients used</span>
+            <strong className="ad-stat-value">{summary.ingredientsUsed}</strong>
+          </div>
+        </article>
+        <article className="ad-stat ad-stat--brand">
+          <div>
+            <span className="ad-stat-label">Avg recipe cost</span>
+            <strong className="ad-stat-value">{formatMoney(avgCost)}</strong>
           </div>
         </article>
       </section>
+
+      {recentRecipes.length > 0 ? (
+        <AdPanel title="Recently updated" sub="Latest recipe changes">
+          <div className="ad-recipe-cards">
+            {recentRecipes.map((recipe) => (
+              <article key={`recent-${recipe.id}`} className="ad-recipe-card">
+                <div className="ad-recipe-card-thumb" aria-hidden="true">
+                  {(recipe.name || "R").slice(0, 1).toUpperCase()}
+                </div>
+                <div className="ad-recipe-card-body">
+                  <strong>{recipe.name}</strong>
+                  <span>{recipe.productName} · {recipe.category}</span>
+                  <span>{formatMoney(recipe.estimatedCost)} cost · {recipe.marginPercent ?? 0}% margin</span>
+                </div>
+                <button type="button" className="om-btn om-btn--ghost" onClick={() => openEdit(recipe)}>
+                  Edit
+                </button>
+              </article>
+            ))}
+          </div>
+        </AdPanel>
+      ) : null}
 
       <div className="ad-toolbar">
         <label className="ad-search">
@@ -245,16 +285,17 @@ function RecipeManagement({ onChanged }) {
             <p className="ad-blank">No recipes yet. Create one to start auto-deducting ingredients.</p>
           ) : (
             <div className="ad-table-wrap">
-              <table className="ad-table">
+              <table className="ad-table ad-table--recipes">
                 <thead>
                   <tr>
                     <th>Recipe</th>
-                    <th>Menu item</th>
+                    <th>Category</th>
                     <th>Ingredients</th>
-                    <th>Cost</th>
-                    <th>Sell</th>
-                    <th>Gross profit</th>
+                    <th>Cost / serving</th>
+                    <th>Sell price</th>
+                    <th>Profit</th>
                     <th>Margin</th>
+                    <th>Status</th>
                     <th />
                   </tr>
                 </thead>
@@ -262,27 +303,35 @@ function RecipeManagement({ onChanged }) {
                   {recipes.map((recipe) => (
                     <tr key={recipe.id}>
                       <td data-label="Recipe">
-                        <strong>{recipe.name}</strong>
-                        {recipe.isActive === false ? (
-                          <div className="ad-muted">Inactive</div>
-                        ) : null}
+                        <div className="ad-recipe-cell">
+                          <span className="ad-recipe-avatar" aria-hidden="true">
+                            {(recipe.name || "R").slice(0, 1).toUpperCase()}
+                          </span>
+                          <span>
+                            <strong>{recipe.name}</strong>
+                            <small className="ad-muted">{recipe.productName}</small>
+                          </span>
+                        </div>
                       </td>
-                      <td data-label="Menu item">
-                        {recipe.productName}
-                        <div className="ad-muted">{recipe.category}</div>
-                      </td>
+                      <td data-label="Category">{recipe.category}</td>
                       <td data-label="Ingredients">
-                        {(recipe.ingredients || [])
-                          .map(
-                            (ing) =>
-                              `${ing.quantity} ${ing.unit} ${ing.ingredientName}`
-                          )
-                          .join(", ") || "—"}
+                        {(recipe.ingredients || []).length} items
+                        <div className="ad-muted ad-recipe-ing-preview">
+                          {(recipe.ingredients || [])
+                            .slice(0, 2)
+                            .map((ing) => `${ing.quantity}${ing.unit} ${ing.ingredientName}`)
+                            .join(" · ") || "—"}
+                        </div>
                       </td>
                       <td data-label="Cost">{formatMoney(recipe.estimatedCost)}</td>
                       <td data-label="Sell">{formatMoney(recipe.productPrice)}</td>
-                      <td data-label="Gross profit">{formatMoney(recipe.estimatedMargin)}</td>
+                      <td data-label="Profit">{formatMoney(recipe.estimatedMargin)}</td>
                       <td data-label="Margin">{recipe.marginPercent ?? 0}%</td>
+                      <td data-label="Status">
+                        <span className={`ad-badge ad-badge--${recipe.isActive === false ? "gray" : "green"}`}>
+                          {recipe.isActive === false ? "Inactive" : "Active"}
+                        </span>
+                      </td>
                       <td className="ad-row-actions">
                         <button type="button" className="ad-icon-btn" onClick={() => openEdit(recipe)} title="Edit">
                           <EditIcon />
@@ -315,74 +364,95 @@ function RecipeManagement({ onChanged }) {
           saving={saving}
           error={errors}
         >
-          <AdField label="Menu item" htmlFor="recipe-product">
-            <select
-              id="recipe-product"
-              value={form.productId}
-              onChange={(event) => {
-                const product = productOptions.find(
-                  (row) => String(row.id) === event.target.value
-                );
-                setForm((prev) => ({
-                  ...prev,
-                  productId: event.target.value,
-                  name: prev.name || product?.name || "",
-                }));
-              }}
-            >
-              <option value="">Select product…</option>
-              {productOptions.map((product) => (
-                <option key={product.id} value={product.id}>
-                  {product.name}
-                </option>
-              ))}
-            </select>
-          </AdField>
+          <div className="ad-form-section">
+            <h3 className="ad-form-section-title">Basic information</h3>
+            <AdField label="Menu item" htmlFor="recipe-product">
+              <select
+                id="recipe-product"
+                value={form.productId}
+                onChange={(event) => {
+                  const product = productOptions.find(
+                    (row) => String(row.id) === event.target.value
+                  );
+                  setForm((prev) => ({
+                    ...prev,
+                    productId: event.target.value,
+                    name: prev.name || product?.name || "",
+                  }));
+                }}
+              >
+                <option value="">Select product…</option>
+                {productOptions.map((product) => (
+                  <option key={product.id} value={product.id}>
+                    {product.name}
+                  </option>
+                ))}
+              </select>
+            </AdField>
 
-          <AdField label="Recipe name" htmlFor="recipe-name">
-            <input
-              id="recipe-name"
-              value={form.name}
-              onChange={(event) => setForm((prev) => ({ ...prev, name: event.target.value }))}
-            />
-          </AdField>
+            <AdField label="Recipe name" htmlFor="recipe-name">
+              <input
+                id="recipe-name"
+                value={form.name}
+                onChange={(event) => setForm((prev) => ({ ...prev, name: event.target.value }))}
+              />
+            </AdField>
 
-          <AdField label="Preparation instructions" htmlFor="recipe-instructions">
-            <textarea
-              id="recipe-instructions"
-              rows={3}
-              value={form.instructions}
-              onChange={(event) =>
-                setForm((prev) => ({ ...prev, instructions: event.target.value }))
-              }
-            />
-          </AdField>
+            <label className="ad-check">
+              <input
+                type="checkbox"
+                checked={form.isActive}
+                onChange={(event) =>
+                  setForm((prev) => ({ ...prev, isActive: event.target.checked }))
+                }
+              />
+              Active recipe
+            </label>
+          </div>
 
-          <AdField label="Notes" htmlFor="recipe-notes">
-            <textarea
-              id="recipe-notes"
-              rows={2}
-              value={form.notes}
-              onChange={(event) => setForm((prev) => ({ ...prev, notes: event.target.value }))}
-            />
-          </AdField>
+          <div className="ad-form-section">
+            <h3 className="ad-form-section-title">Cost & pricing</h3>
+            <div className="ad-cost-strip">
+              <div>
+                <span>Ingredient cost</span>
+                <strong>{formatMoney(estimatedCost)}</strong>
+              </div>
+              <div>
+                <span>Cost / serving</span>
+                <strong>{formatMoney(estimatedCost)}</strong>
+              </div>
+            </div>
+          </div>
 
-          <label className="ad-check">
-            <input
-              type="checkbox"
-              checked={form.isActive}
-              onChange={(event) =>
-                setForm((prev) => ({ ...prev, isActive: event.target.checked }))
-              }
-            />
-            Active recipe
-          </label>
+          <div className="ad-form-section">
+            <h3 className="ad-form-section-title">Instructions</h3>
+            <AdField label="Preparation instructions" htmlFor="recipe-instructions">
+              <textarea
+                id="recipe-instructions"
+                rows={3}
+                value={form.instructions}
+                onChange={(event) =>
+                  setForm((prev) => ({ ...prev, instructions: event.target.value }))
+                }
+              />
+            </AdField>
 
-          <div className="ad-recipe-ings">
+            <AdField label="Notes" htmlFor="recipe-notes">
+              <textarea
+                id="recipe-notes"
+                rows={2}
+                value={form.notes}
+                onChange={(event) => setForm((prev) => ({ ...prev, notes: event.target.value }))}
+              />
+            </AdField>
+          </div>
+
+          <div className="ad-form-section">
             <div className="ad-recipe-ings-head">
-              <strong>Ingredients</strong>
+              <h3 className="ad-form-section-title">Ingredients</h3>
               <span>Estimated cost: {formatMoney(estimatedCost)}</span>
             </div>
+            <div className="ad-recipe-ings">
             {(form.ingredients || []).map((row, index) => (
               <div className="ad-recipe-ing-row" key={`ing-${index}`}>
                 <select
@@ -451,6 +521,7 @@ function RecipeManagement({ onChanged }) {
             >
               <PlusIcon /> Add ingredient
             </button>
+            </div>
           </div>
         </AdFormModal>
       ) : null}

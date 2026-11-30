@@ -36,7 +36,7 @@ import {
 } from "../../components/Icons";
 
 const DAY_MS = 86400000;
-const CHART_COLORS = ["#c9185b", "#8a1440", "#16A36A", "#F59E0B", "#3B82F6", "#7C3AED", "#0EA5E9", "#DC3D5C"];
+const CHART_COLORS = ["#7a1238", "#5b9fc4", "#8b1844", "#9ec9e0", "#4a001d", "#2f6f92", "#c47a94", "#7eb8d8"];
 
 const PRESETS = [
   { key: "week", label: "Last 7 Days", days: 6 },
@@ -233,7 +233,7 @@ function Dashboard() {
           value: formatMoney(data.period.summary.sales),
           change: pctChange(data.period.summary.sales, data.previous?.summary?.sales),
           Glyph: BanknoteIcon,
-          tone: "green",
+          tone: "sky",
         },
         {
           key: "customers",
@@ -241,7 +241,7 @@ function Dashboard() {
           value: formatNumber(data.customers),
           change: null,
           Glyph: UserIcon,
-          tone: "orange",
+          tone: "pink",
         },
         {
           key: "menu",
@@ -260,14 +260,14 @@ function Dashboard() {
           key: "ingredients",
           label: "Ingredients",
           value: formatNumber(data.invSummary.totalIngredients || 0),
-          tone: "violet",
+          tone: "pink",
           Glyph: BagIcon,
         },
         {
           key: "value",
           label: "Inventory Value",
           value: formatMoney(data.invSummary.totalInventoryValue || 0),
-          tone: "teal",
+          tone: "sky",
           Glyph: BanknoteIcon,
         },
         {
@@ -288,14 +288,14 @@ function Dashboard() {
           key: "recipes",
           label: "Active Recipes",
           value: formatNumber(data.invSummary.activeRecipes || data.recipes.activeRecipes || 0),
-          tone: "indigo",
+          tone: "pink",
           Glyph: CutleryIcon,
         },
         {
           key: "consumption",
           label: "Consumption (qty)",
           value: formatNumber(data.invSummary.consumption || 0),
-          tone: "cyan",
+          tone: "sky",
           Glyph: TrendingIcon,
         },
       ]
@@ -401,19 +401,19 @@ function Dashboard() {
                   <AreaChart data={data.days}>
                     <defs>
                       <linearGradient id="salesFill" x1="0" y1="0" x2="0" y2="1">
-                        <stop offset="0%" stopColor="#c9185b" stopOpacity={0.35} />
-                        <stop offset="100%" stopColor="#c9185b" stopOpacity={0.02} />
+                        <stop offset="0%" stopColor="#7a1238" stopOpacity={0.28} />
+                        <stop offset="100%" stopColor="#7a1238" stopOpacity={0.02} />
                       </linearGradient>
                     </defs>
-                    <CartesianGrid strokeDasharray="3 3" stroke="#eadfe4" />
-                    <XAxis dataKey="label" tick={{ fill: "#6d5863", fontSize: 12 }} />
-                    <YAxis tick={{ fill: "#6d5863", fontSize: 12 }} />
+                    <CartesianGrid strokeDasharray="3 3" stroke="#e8e2dd" />
+                    <XAxis dataKey="label" tick={{ fill: "#7a6670", fontSize: 12 }} />
+                    <YAxis tick={{ fill: "#7a6670", fontSize: 12 }} />
                     <Tooltip content={moneyTip} />
                     <Area
                       type="monotone"
                       dataKey="sales"
                       name="Sales"
-                      stroke="#c9185b"
+                      stroke="#7a1238"
                       fill="url(#salesFill)"
                       strokeWidth={2.5}
                     />
@@ -461,9 +461,9 @@ function Dashboard() {
                       <YAxis tick={{ fill: "#6d5863", fontSize: 12 }} />
                       <Tooltip />
                       <Legend />
-                      <Line type="monotone" dataKey="stockIn" name="Stock In" stroke="#16A36A" strokeWidth={2.5} />
-                      <Line type="monotone" dataKey="stockOut" name="Stock Out" stroke="#DC3D5C" strokeWidth={2.5} />
-                      <Line type="monotone" dataKey="consumption" name="Consumption" stroke="#3B82F6" strokeWidth={2.5} />
+                      <Line type="monotone" dataKey="stockIn" name="Stock In" stroke="#5b9fc4" strokeWidth={2.5} />
+                      <Line type="monotone" dataKey="stockOut" name="Stock Out" stroke="#7a1238" strokeWidth={2.5} />
+                      <Line type="monotone" dataKey="consumption" name="Consumption" stroke="#2f6f92" strokeWidth={2.5} />
                     </LineChart>
                   </ResponsiveContainer>
                 )}
@@ -486,7 +486,7 @@ function Dashboard() {
                         tick={{ fill: "#6d5863", fontSize: 11 }}
                       />
                       <Tooltip />
-                      <Bar dataKey="quantity" name="Qty used" fill="#8a1440" radius={[0, 8, 8, 0]} />
+                      <Bar dataKey="quantity" name="Qty used" fill="#5b9fc4" radius={[0, 8, 8, 0]} />
                     </BarChart>
                   </ResponsiveContainer>
                 )}
