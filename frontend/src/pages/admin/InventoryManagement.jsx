@@ -43,6 +43,7 @@ const emptyIngredient = () => ({
   quantity: "0",
   minStock: "0",
   purchasePrice: "0",
+  sellingPrice: "0",
   supplierId: "",
   expiryDate: "",
   notes: "",
@@ -164,6 +165,7 @@ function InventoryManagement({ onChanged }) {
       quantity: String(item.quantity ?? 0),
       minStock: String(item.minStock ?? 0),
       purchasePrice: String(item.purchasePrice ?? 0),
+      sellingPrice: String(item.sellingPrice ?? 0),
       supplierId: item.supplierId ? String(item.supplierId) : "",
       expiryDate: item.expiryDate ? String(item.expiryDate).slice(0, 10) : "",
       notes: item.notes || "",
@@ -184,6 +186,7 @@ function InventoryManagement({ onChanged }) {
         quantity: editing ? undefined : Number(form.quantity) || 0,
         minStock: Number(form.minStock) || 0,
         purchasePrice: Number(form.purchasePrice) || 0,
+        sellingPrice: Number(form.sellingPrice) || 0,
         supplierId: form.supplierId ? Number(form.supplierId) : null,
         expiryDate: form.expiryDate || null,
         notes: form.notes.trim(),
@@ -497,7 +500,8 @@ function InventoryManagement({ onChanged }) {
                       <th>SKU</th>
                       <th>Stock</th>
                       <th>Min</th>
-                      <th>Price</th>
+                      <th>Buy</th>
+                      <th>Sell</th>
                       <th>Supplier</th>
                       <th>Level</th>
                       <th />
@@ -511,7 +515,8 @@ function InventoryManagement({ onChanged }) {
                         <td data-label="SKU">{item.sku || "—"}</td>
                         <td data-label="Stock">{item.quantity} {item.unit}</td>
                         <td data-label="Min">{item.minStock}</td>
-                        <td data-label="Price">{formatMoney(item.purchasePrice)}</td>
+                        <td data-label="Buy">{formatMoney(item.purchasePrice)}</td>
+                        <td data-label="Sell">{formatMoney(item.sellingPrice)}</td>
                         <td data-label="Supplier">{item.supplierName || "—"}</td>
                         <td data-label="Level">
                           <span className={`ad-badge ad-badge--${item.level === "Out" ? "red" : item.level === "Low" ? "amber" : "green"}`}>
@@ -780,6 +785,9 @@ function InventoryManagement({ onChanged }) {
           </AdField>
           <AdField label="Purchase price" htmlFor="ing-price">
             <input id="ing-price" type="number" step="0.01" value={form.purchasePrice} onChange={(e) => setForm((p) => ({ ...p, purchasePrice: e.target.value }))} />
+          </AdField>
+          <AdField label="Selling price" htmlFor="ing-sell">
+            <input id="ing-sell" type="number" step="0.01" value={form.sellingPrice} onChange={(e) => setForm((p) => ({ ...p, sellingPrice: e.target.value }))} />
           </AdField>
           <AdField label="Supplier" htmlFor="ing-sup">
             <select id="ing-sup" value={form.supplierId} onChange={(e) => setForm((p) => ({ ...p, supplierId: e.target.value }))}>

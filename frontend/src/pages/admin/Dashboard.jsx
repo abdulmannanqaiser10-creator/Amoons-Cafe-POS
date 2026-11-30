@@ -1,11 +1,27 @@
 import { useCallback, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
+import {
+  Area,
+  AreaChart,
+  Bar,
+  BarChart,
+  CartesianGrid,
+  Cell,
+  Legend,
+  Line,
+  LineChart,
+  Pie,
+  PieChart,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from "recharts";
 
 import { AdPanel, AdRefresh, AdState } from "../../components/admin/AdminUi";
 import useResource from "../../components/admin/useResource";
 import { adminApi, authApi, ordersApi } from "../../api/client";
 import { formatDateTime, formatMoney, formatNumber, toISODate } from "../../utils/format";
-import { getDisplayPreferences } from "../../utils/preferences";
 import welcomeCoffee from "../../assets/admin-welcome-coffee.jpg";
 import {
   AlertIcon,
@@ -20,7 +36,7 @@ import {
 } from "../../components/Icons";
 
 const DAY_MS = 86400000;
-const MAX_COLUMNS = 10;
+const CHART_COLORS = ["#c9185b", "#8a1440", "#16A36A", "#F59E0B", "#3B82F6", "#7C3AED", "#0EA5E9", "#DC3D5C"];
 
 const PRESETS = [
   { key: "week", label: "Last 7 Days", days: 6 },
@@ -33,52 +49,20 @@ function fillDays(rows, from, to) {
   const days = [];
   const start = Date.parse(`${from}T00:00:00`);
   const end = Date.parse(`${to}T00:00:00`);
-
   for (let at = start; at <= end; at += DAY_MS) {
     const key = toISODate(new Date(at));
     const row = byDate.get(key);
-    days.push({ date: key, orders: row?.orders ?? 0, sales: row?.sales ?? 0 });
-  }
-
-  return days;
-}
-
-const niceDay = (iso) =>
-  new Date(`${iso}T00:00:00`).toLocaleDateString("en-GB", {
-    day: "numeric",
-    month: "short",
-  });
-
-const dayLabel = (date, columns) =>
-  columns <= 7
-    ? new Date(`${date}T00:00:00`).toLocaleDateString("en-GB", { weekday: "short" })
-    : niceDay(date);
-
-function toColumns(days) {
-  if (days.length <= MAX_COLUMNS) {
-    return days.map((day) => ({
-      key: day.date,
-      label: dayLabel(day.date, days.length),
-      title: `${day.date} · ${formatMoney(day.sales)} · ${day.orders} orders`,
-      ...day,
-    }));
-  }
-
-  const columns = [];
-  for (let at = 0; at < days.length; at += 7) {
-    const week = days.slice(at, at + 7);
-    const sales = week.reduce((sum, day) => sum + day.sales, 0);
-    const orders = week.reduce((sum, day) => sum + day.orders, 0);
-    columns.push({
-      key: week[0].date,
-      label: niceDay(week[0].date),
-      title: `${week[0].date} – ${week[week.length - 1].date} · ${formatMoney(sales)} · ${orders} orders`,
-      date: week[0].date,
-      sales,
-      orders,
+    days.push({
+      date: key,
+      label: new Date(`${key}T00:00:00`).toLocaleDateString("en-GB", {
+        day: "numeric",
+        month: "short",
+      }),
+      orders: row?.orders ?? 0,
+      sales: Number(row?.sales) || 0,
     });
   }
-  return columns;
+  return days;
 }
 
 function rangeOf(days) {
@@ -92,9 +76,10 @@ function previousRange(from, to) {
   const start = Date.parse(`${from}T00:00:00`);
   const end = Date.parse(`${to}T00:00:00`);
   const span = Math.max(0, Math.round((end - start) / DAY_MS));
-  const prevTo = toISODate(new Date(start - DAY_MS));
-  const prevFrom = toISODate(new Date(start - (span + 1) * DAY_MS));
-  return { from: prevFrom, to: prevTo };
+  return {
+    from: toISODate(new Date(start - (span + 1) * DAY_MS)),
+    to: toISODate(new Date(start - DAY_MS)),
+  };
 }
 
 function pctChange(current, previous) {
@@ -118,180 +103,22 @@ function statusTone(status) {
     return "success";
   if (value.includes("prepar") || value.includes("pending") || value.includes("open") || value.includes("kitchen"))
     return "warning";
-  return "muted";
+  return "neutral";
 }
 
-const CHART_W = 680;
-const CHART_H = 268;
-const PLOT = { left: 62, right: 14, top: 20, bottom: 38 };
-
-const compact = new Intl.NumberFormat("en-US", {
-  notation: "compact",
-  maximumFractionDigits: 1,
-});
-
-const axisMoney = (value) => {
-  const currency = getDisplayPreferences().currency || "Rs";
-  return `${currency} ${compact.format(value)}`;
-};
-
-function niceCeil(value) {
-  if (!Number.isFinite(value) || value <= 0) return 1;
-  const magnitude = 10 ** Math.floor(Math.log10(value));
-  const scaled = value / magnitude;
-  const step = scaled <= 1 ? 1 : scaled <= 2 ? 2 : scaled <= 5 ? 5 : 10;
-  return step * magnitude;
-}
-
-function smoothPath(points) {
-  if (points.length === 0) return "";
-  if (points.length === 1) return `M ${points[0][0]} ${points[0][1]}`;
-  let path = `M ${points[0][0]} ${points[0][1]}`;
-  for (let index = 0; index < points.length - 1; index += 1) {
-    const [x0, y0] = points[index];
-    const [x1, y1] = points[index + 1];
-    const midX = (x0 + x1) / 2;
-    path += ` C ${midX} ${y0}, ${midX} ${y1}, ${x1} ${y1}`;
-  }
-  return path;
-}
-
-function Sparkline({ values, color }) {
-  const width = 72;
-  const height = 28;
-  const max = Math.max(...values, 1);
-  const min = Math.min(...values, 0);
-  const span = Math.max(max - min, 1);
-  const step = values.length > 1 ? width / (values.length - 1) : width;
-  const points = values
-    .map((value, index) => {
-      const x = index * step;
-      const y = height - ((value - min) / span) * (height - 4) - 2;
-      return `${x},${y}`;
-    })
-    .join(" ");
-
+function moneyTip({ active, payload, label }) {
+  if (!active || !payload?.length) return null;
   return (
-    <svg className="ad-spark" viewBox={`0 0 ${width} ${height}`} aria-hidden="true">
-      <polyline
-        fill="none"
-        stroke={color}
-        strokeWidth="2"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-        points={points}
-      />
-    </svg>
-  );
-}
-
-function AreaChart({ columns, peak }) {
-  const [hover, setHover] = useState(null);
-  const count = columns.length;
-  const max = niceCeil(peak);
-  const plotW = CHART_W - PLOT.left - PLOT.right;
-  const plotH = CHART_H - PLOT.top - PLOT.bottom;
-  const baseY = PLOT.top + plotH;
-  const step = count > 0 ? plotW / count : plotW;
-  const xAt = (index) => PLOT.left + step * (index + 0.5);
-  const yAt = (value) => baseY - (value / max) * plotH;
-  const points = columns.map((column, index) => [xAt(index), yAt(column.sales)]);
-  const line = smoothPath(points);
-  const area = points.length
-    ? `${line} L ${points[points.length - 1][0]} ${baseY} L ${points[0][0]} ${baseY} Z`
-    : "";
-  const gridValues = [0, 0.25, 0.5, 0.75, 1].map((fraction) => max * fraction);
-  const hitWidth = Math.max(step, 24);
-  const active = hover != null ? columns[hover] : null;
-
-  return (
-    <div className="ad-area" onMouseLeave={() => setHover(null)}>
-      <div className="ad-area-canvas">
-        <svg className="ad-area-svg" viewBox={`0 0 ${CHART_W} ${CHART_H}`} role="img">
-          <defs>
-            <linearGradient id="adAreaFill" x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stopColor="#D41468" stopOpacity="0.28" />
-              <stop offset="100%" stopColor="#D41468" stopOpacity="0.02" />
-            </linearGradient>
-          </defs>
-
-          {gridValues.map((value) => {
-            const y = yAt(value);
-            return (
-              <g key={value}>
-                <line className="ad-area-grid" x1={PLOT.left} y1={y} x2={CHART_W - PLOT.right} y2={y} />
-                <text className="ad-area-tick" x={PLOT.left - 10} y={y + 4} textAnchor="end">
-                  {axisMoney(value)}
-                </text>
-              </g>
-            );
-          })}
-
-          {area ? <path className="ad-area-fill" d={area} fill="url(#adAreaFill)" /> : null}
-          {line ? <path className="ad-area-line" d={line} /> : null}
-
-          {columns.map((column, index) => (
-            <circle
-              key={`dot-${column.key}`}
-              className={`ad-area-dot${hover === index ? " ad-area-dot--on" : ""}`}
-              cx={xAt(index)}
-              cy={yAt(column.sales)}
-              r={hover === index ? 5 : 3.5}
-            />
-          ))}
-
-          {active ? (
-            <line
-              className="ad-area-guide"
-              x1={xAt(hover)}
-              x2={xAt(hover)}
-              y1={PLOT.top}
-              y2={baseY}
-            />
-          ) : null}
-
-          {columns.map((column, index) => (
-            <text
-              key={`label-${column.key}`}
-              className={`ad-area-x${hover === index ? " ad-area-x--on" : ""}`}
-              x={xAt(index)}
-              y={CHART_H - 12}
-              textAnchor="middle"
-            >
-              {column.label}
-            </text>
-          ))}
-
-          {columns.map((column, index) => (
-            <rect
-              key={`hit-${column.key}`}
-              className="ad-area-hit"
-              x={PLOT.left + step * index}
-              y={PLOT.top}
-              width={hitWidth}
-              height={plotH}
-              onMouseEnter={() => setHover(index)}
-            />
-          ))}
-        </svg>
-
-        {active ? (
-          <div
-            className="ad-area-tip"
-            style={{
-              left: `${Math.min(86, Math.max(14, (xAt(hover) / CHART_W) * 100))}%`,
-              top: `${(yAt(active.sales) / CHART_H) * 100}%`,
-            }}
-            role="status"
-          >
-            <strong>{formatMoney(active.sales)}</strong>
-            <small>
-              {active.label} · {formatNumber(active.orders)} order
-              {active.orders === 1 ? "" : "s"}
-            </small>
-          </div>
-        ) : null}
-      </div>
+    <div className="ad-chart-tip">
+      <strong>{label}</strong>
+      {payload.map((entry) => (
+        <div key={entry.dataKey}>
+          {entry.name}:{" "}
+          {entry.dataKey === "orders" || entry.dataKey === "count"
+            ? formatNumber(entry.value)
+            : formatMoney(entry.value)}
+        </div>
+      ))}
     </div>
   );
 }
@@ -305,36 +132,39 @@ function Dashboard() {
     const to = range.from <= range.to ? range.to : range.from;
     const prior = previousRange(from, to);
 
-    const [period, previous, catalogue, loyalty, stock, recent, me] = await Promise.all([
-      adminApi.reports({ dateFrom: from, dateTo: to }),
-      adminApi.reports({ dateFrom: prior.from, dateTo: prior.to }).catch(() => null),
-      adminApi.products.list(),
-      adminApi.loyalty.list().catch(() => ({ totals: { members: 0 } })),
-      adminApi.inventory.list().catch(() => ({ items: [] })),
-      ordersApi.list({ limit: 6, offset: 0 }).catch(() => ({ orders: [] })),
-      authApi.me().catch(() => null),
-    ]);
+    const [period, previous, catalogue, loyalty, inventory, recipes, recent, me] =
+      await Promise.all([
+        adminApi.reports({ dateFrom: from, dateTo: to }),
+        adminApi.reports({ dateFrom: prior.from, dateTo: prior.to }).catch(() => null),
+        adminApi.products.list(),
+        adminApi.loyalty.list().catch(() => ({ totals: { members: 0 } })),
+        adminApi.ingredients.dashboard({ dateFrom: from, dateTo: to }).catch(() => null),
+        adminApi.recipes.dashboard().catch(() => null),
+        ordersApi.list({ limit: 6, offset: 0 }).catch(() => ({ orders: [] })),
+        authApi.me().catch(() => null),
+      ]);
 
     if (me?.name) setAdminName(me.name);
 
     const days = fillDays(period.daily, period.range.from, period.range.to);
     const products = catalogue.products || [];
+    const invSummary = inventory?.summary || {};
+    const alerts = inventory?.alerts || [];
+
     const attention = [
-      ...(stock.items || [])
-        .filter((item) => item.level !== "OK")
-        .map((item) => ({
-          key: `stock-${item.productId}`,
-          title:
-            item.level === "Out"
-              ? `${item.name} is out of stock`
-              : `${item.name} is low (${item.quantity} ${item.unit})`,
-          text: "Restock before the till blocks sales.",
-          to: "/admin/inventory",
-          Glyph: AlertIcon,
-        })),
+      ...alerts.slice(0, 8).map((item) => ({
+        key: `ing-${item.id}`,
+        title:
+          item.level === "Out"
+            ? `${item.name} is out of stock`
+            : `${item.name} is low (${item.quantity} ${item.unit})`,
+        text: "Restock before completed orders fail deduction.",
+        to: "/admin/inventory",
+        Glyph: AlertIcon,
+      })),
       ...products
         .filter((product) => product.isAvailable === false)
-        .slice(0, 6)
+        .slice(0, 4)
         .map((product) => ({
           key: `menu-${product.id}`,
           title: `${product.name} is unavailable`,
@@ -347,14 +177,32 @@ function Dashboard() {
     return {
       period,
       previous,
-      columns: toColumns(days),
-      sparkOrders: days.map((day) => day.orders),
-      sparkSales: days.map((day) => day.sales),
+      days,
       products,
       customers: loyalty.totals?.members ?? (loyalty.members?.length || 0),
       recentOrders: recent.orders || [],
       attention,
-      generatedAt: new Date().toISOString(),
+      inventory,
+      invSummary,
+      recipes: recipes?.summary || {},
+      recipeCosting: inventory?.recipeCosting || [],
+      byCategory: (inventory?.byCategory || []).map((row) => ({
+        name: row.name,
+        value: Number(row.value) || 0,
+        count: Number(row.count) || 0,
+      })),
+      monthly: (inventory?.monthly || []).map((row) => ({
+        month: row.month,
+        stockIn: Number(row.stockIn) || 0,
+        stockOut: Number(row.stockOut) || 0,
+        consumption: Number(row.consumption) || 0,
+      })),
+      topConsumption: (inventory?.topConsumption || []).map((row) => ({
+        name: row.name,
+        quantity: Number(row.quantity) || 0,
+        cost: Number(row.cost) || 0,
+        unit: row.unit,
+      })),
     };
   }, [range]);
 
@@ -368,9 +216,8 @@ function Dashboard() {
   }, [range]);
 
   const greeting = greetingFor();
-  const peak = data ? Math.max(...data.columns.map((column) => column.sales), 1) : 1;
 
-  const cards = data
+  const salesCards = data
     ? [
         {
           key: "orders",
@@ -379,8 +226,6 @@ function Dashboard() {
           change: pctChange(data.period.summary.orders, data.previous?.summary?.orders),
           Glyph: ClipboardIcon,
           tone: "pink",
-          spark: data.sparkOrders,
-          sparkColor: "#c9185b",
         },
         {
           key: "revenue",
@@ -389,28 +234,69 @@ function Dashboard() {
           change: pctChange(data.period.summary.sales, data.previous?.summary?.sales),
           Glyph: BanknoteIcon,
           tone: "green",
-          spark: data.sparkSales,
-          sparkColor: "#16A36A",
         },
         {
           key: "customers",
-          label: "Total Customers",
+          label: "Loyalty Members",
           value: formatNumber(data.customers),
           change: null,
           Glyph: UserIcon,
           tone: "orange",
-          spark: data.sparkOrders,
-          sparkColor: "#F59E0B",
         },
         {
-          key: "items",
-          label: "Total Items",
+          key: "menu",
+          label: "Menu Items",
           value: formatNumber(data.products.length),
           change: 0,
-          Glyph: BagIcon,
+          Glyph: CutleryIcon,
           tone: "sky",
-          spark: data.products.slice(0, 8).map((_, index) => index + 1),
-          sparkColor: "#7eb8d8",
+        },
+      ]
+    : [];
+
+  const inventoryCards = data
+    ? [
+        {
+          key: "ingredients",
+          label: "Ingredients",
+          value: formatNumber(data.invSummary.totalIngredients || 0),
+          tone: "violet",
+          Glyph: BagIcon,
+        },
+        {
+          key: "value",
+          label: "Inventory Value",
+          value: formatMoney(data.invSummary.totalInventoryValue || 0),
+          tone: "teal",
+          Glyph: BanknoteIcon,
+        },
+        {
+          key: "low",
+          label: "Low Stock",
+          value: formatNumber(data.invSummary.lowStockItems || 0),
+          tone: "amber",
+          Glyph: AlertIcon,
+        },
+        {
+          key: "out",
+          label: "Out of Stock",
+          value: formatNumber(data.invSummary.outOfStockItems || 0),
+          tone: "rose",
+          Glyph: AlertIcon,
+        },
+        {
+          key: "recipes",
+          label: "Active Recipes",
+          value: formatNumber(data.invSummary.activeRecipes || data.recipes.activeRecipes || 0),
+          tone: "indigo",
+          Glyph: CutleryIcon,
+        },
+        {
+          key: "consumption",
+          label: "Consumption (qty)",
+          value: formatNumber(data.invSummary.consumption || 0),
+          tone: "cyan",
+          Glyph: TrendingIcon,
         },
       ]
     : [];
@@ -426,33 +312,52 @@ function Dashboard() {
               <h1 className="ad-welcome-title">{greeting}</h1>
               <span className="ad-welcome-kicker">Welcome back, {adminName}!</span>
               <p className="ad-welcome-sub">
-                Here’s what’s happening with your restaurant today.
+                Live sales, inventory valuation, recipe costing, and stock alerts — all from your database.
               </p>
-              <Link className="ad-welcome-btn" to="/admin/reports">
-                View Reports →
-              </Link>
+              <div className="ad-welcome-actions">
+                <Link className="ad-welcome-btn" to="/admin/inventory">
+                  Inventory Hub →
+                </Link>
+                <Link className="ad-welcome-btn ad-welcome-btn--ghost" to="/admin/recipes">
+                  Recipes →
+                </Link>
+              </div>
             </div>
             <div className="ad-welcome-art" aria-hidden="true">
               <img src={welcomeCoffee} alt="" className="ad-welcome-food" />
             </div>
             <div className="ad-dash-toolbar ad-dash-toolbar--welcome">
+              <select
+                className="ad-select"
+                aria-label="Dashboard range"
+                value={activePreset}
+                onChange={(event) => {
+                  const preset = PRESETS.find((item) => item.key === event.target.value);
+                  if (preset) setRange(rangeOf(preset.days));
+                }}
+              >
+                {PRESETS.map((preset) => (
+                  <option key={preset.key} value={preset.key}>
+                    {preset.label}
+                  </option>
+                ))}
+              </select>
               <AdRefresh onClick={reload} busy={status === "loading" || status === "refreshing"} />
             </div>
           </section>
 
-          <section className="ad-kpi-grid" aria-label="Key metrics">
-            {cards.map(({ key, label, value, change, Glyph, tone, spark, sparkColor }) => (
+          <section className="ad-kpi-grid" aria-label="Sales metrics">
+            {salesCards.map(({ key, label, value, change, Glyph, tone }) => (
               <article key={key} className={`ad-kpi ad-kpi--${tone}`}>
                 <div className="ad-kpi-top">
                   <span className="ad-kpi-icon">
                     <Glyph />
                   </span>
-                  <Sparkline values={spark} color={sparkColor} />
                 </div>
                 <span className="ad-kpi-label">{label}</span>
                 <strong className="ad-kpi-value">{value}</strong>
                 {change == null ? (
-                  <span className="ad-kpi-trend ad-kpi-trend--muted">Loyalty members</span>
+                  <span className="ad-kpi-trend ad-kpi-trend--muted">Active members</span>
                 ) : (
                   <span
                     className={`ad-kpi-trend${
@@ -467,30 +372,166 @@ function Dashboard() {
             ))}
           </section>
 
-          <div className="ad-dash-grid">
+          <section className="ad-kpi-grid ad-kpi-grid--inventory" aria-label="Inventory metrics">
+            {inventoryCards.map(({ key, label, value, Glyph, tone }) => (
+              <article key={key} className={`ad-kpi ad-kpi--${tone}`}>
+                <div className="ad-kpi-top">
+                  <span className="ad-kpi-icon">
+                    <Glyph />
+                  </span>
+                </div>
+                <span className="ad-kpi-label">{label}</span>
+                <strong className="ad-kpi-value">{value}</strong>
+              </article>
+            ))}
+          </section>
+
+          <div className="ad-dash-grid ad-dash-grid--charts">
             <AdPanel
               title="Sales Overview"
-              sub={`${data.columns.length} day${data.columns.length === 1 ? "" : "s"} · net of cancellations`}
+              sub="Net of cancellations · live order totals"
               actions={
-                <select
-                  className="ad-select"
-                  aria-label="Sales range"
-                  value={activePreset}
-                  onChange={(event) => {
-                    const preset = PRESETS.find((item) => item.key === event.target.value);
-                    if (preset) setRange(rangeOf(preset.days));
-                  }}
-                >
-                  {PRESETS.map((preset) => (
-                    <option key={preset.key} value={preset.key}>
-                      {preset.label}
-                    </option>
-                  ))}
-                  {activePreset === "custom" ? <option value="custom">Custom</option> : null}
-                </select>
+                <Link className="ad-panel-link" to="/admin/reports">
+                  Full reports →
+                </Link>
               }
             >
-              <AreaChart columns={data.columns} peak={peak} />
+              <div className="ad-chart-box">
+                <ResponsiveContainer width="100%" height={280}>
+                  <AreaChart data={data.days}>
+                    <defs>
+                      <linearGradient id="salesFill" x1="0" y1="0" x2="0" y2="1">
+                        <stop offset="0%" stopColor="#c9185b" stopOpacity={0.35} />
+                        <stop offset="100%" stopColor="#c9185b" stopOpacity={0.02} />
+                      </linearGradient>
+                    </defs>
+                    <CartesianGrid strokeDasharray="3 3" stroke="#eadfe4" />
+                    <XAxis dataKey="label" tick={{ fill: "#6d5863", fontSize: 12 }} />
+                    <YAxis tick={{ fill: "#6d5863", fontSize: 12 }} />
+                    <Tooltip content={moneyTip} />
+                    <Area
+                      type="monotone"
+                      dataKey="sales"
+                      name="Sales"
+                      stroke="#c9185b"
+                      fill="url(#salesFill)"
+                      strokeWidth={2.5}
+                    />
+                  </AreaChart>
+                </ResponsiveContainer>
+              </div>
+            </AdPanel>
+
+            <AdPanel title="Inventory by Category" sub="Valuation at purchase cost">
+              <div className="ad-chart-box">
+                {data.byCategory.length === 0 ? (
+                  <p className="ad-blank">Add ingredients to see category valuation.</p>
+                ) : (
+                  <ResponsiveContainer width="100%" height={280}>
+                    <PieChart>
+                      <Pie
+                        data={data.byCategory}
+                        dataKey="value"
+                        nameKey="name"
+                        innerRadius={58}
+                        outerRadius={95}
+                        paddingAngle={2}
+                      >
+                        {data.byCategory.map((entry, index) => (
+                          <Cell key={entry.name} fill={CHART_COLORS[index % CHART_COLORS.length]} />
+                        ))}
+                      </Pie>
+                      <Tooltip content={moneyTip} />
+                      <Legend />
+                    </PieChart>
+                  </ResponsiveContainer>
+                )}
+              </div>
+            </AdPanel>
+
+            <AdPanel title="Monthly Stock Trends" sub="Stock in, stock out, and consumption">
+              <div className="ad-chart-box">
+                {data.monthly.length === 0 ? (
+                  <p className="ad-blank">No stock movements yet this period.</p>
+                ) : (
+                  <ResponsiveContainer width="100%" height={280}>
+                    <LineChart data={data.monthly}>
+                      <CartesianGrid strokeDasharray="3 3" stroke="#eadfe4" />
+                      <XAxis dataKey="month" tick={{ fill: "#6d5863", fontSize: 12 }} />
+                      <YAxis tick={{ fill: "#6d5863", fontSize: 12 }} />
+                      <Tooltip />
+                      <Legend />
+                      <Line type="monotone" dataKey="stockIn" name="Stock In" stroke="#16A36A" strokeWidth={2.5} />
+                      <Line type="monotone" dataKey="stockOut" name="Stock Out" stroke="#DC3D5C" strokeWidth={2.5} />
+                      <Line type="monotone" dataKey="consumption" name="Consumption" stroke="#3B82F6" strokeWidth={2.5} />
+                    </LineChart>
+                  </ResponsiveContainer>
+                )}
+              </div>
+            </AdPanel>
+
+            <AdPanel title="Top Ingredient Consumption" sub="From completed-order deductions">
+              <div className="ad-chart-box">
+                {data.topConsumption.length === 0 ? (
+                  <p className="ad-blank">Complete orders with recipes to populate consumption.</p>
+                ) : (
+                  <ResponsiveContainer width="100%" height={280}>
+                    <BarChart data={data.topConsumption} layout="vertical" margin={{ left: 24 }}>
+                      <CartesianGrid strokeDasharray="3 3" stroke="#eadfe4" />
+                      <XAxis type="number" tick={{ fill: "#6d5863", fontSize: 12 }} />
+                      <YAxis
+                        type="category"
+                        dataKey="name"
+                        width={100}
+                        tick={{ fill: "#6d5863", fontSize: 11 }}
+                      />
+                      <Tooltip />
+                      <Bar dataKey="quantity" name="Qty used" fill="#8a1440" radius={[0, 8, 8, 0]} />
+                    </BarChart>
+                  </ResponsiveContainer>
+                )}
+              </div>
+            </AdPanel>
+          </div>
+
+          <div className="ad-dash-grid">
+            <AdPanel
+              title="Recipe Cost Analysis"
+              sub="Live costs from ingredient purchase prices"
+              actions={
+                <Link className="ad-panel-link" to="/admin/recipes">
+                  Manage recipes →
+                </Link>
+              }
+            >
+              {data.recipeCosting.length === 0 ? (
+                <p className="ad-blank">No active recipes with ingredient costs yet.</p>
+              ) : (
+                <div className="ad-table-wrap">
+                  <table className="ad-table">
+                    <thead>
+                      <tr>
+                        <th>Recipe</th>
+                        <th>Cost</th>
+                        <th>Sell</th>
+                        <th>Profit</th>
+                        <th>Margin</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {data.recipeCosting.map((row) => (
+                        <tr key={row.id}>
+                          <td data-label="Recipe"><strong>{row.name}</strong></td>
+                          <td data-label="Cost">{formatMoney(row.estimatedCost)}</td>
+                          <td data-label="Sell">{formatMoney(row.productPrice)}</td>
+                          <td data-label="Profit">{formatMoney(row.estimatedMargin)}</td>
+                          <td data-label="Margin">{row.marginPercent}%</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
             </AdPanel>
 
             <AdPanel
@@ -540,9 +581,9 @@ function Dashboard() {
                   <BagIcon />
                   <span>Update Stock</span>
                 </Link>
-                <Link className="ad-quick-card ad-quick-card--blush" to="/admin/reports">
+                <Link className="ad-quick-card ad-quick-card--blush" to="/admin/recipes">
                   <TrendingIcon />
-                  <span>View Reports</span>
+                  <span>Recipes & Costing</span>
                 </Link>
               </div>
             </AdPanel>

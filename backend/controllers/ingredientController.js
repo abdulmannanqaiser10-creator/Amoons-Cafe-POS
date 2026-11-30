@@ -30,6 +30,7 @@ const ITEM_SQL = `
          i.quantity::float AS quantity,
          i.min_stock::float AS "minStock",
          i.purchase_price::float AS "purchasePrice",
+         COALESCE(i.selling_price, 0)::float AS "sellingPrice",
          i.supplier_id AS "supplierId",
          s.name AS "supplierName",
          i.expiry_date AS "expiryDate",
@@ -55,6 +56,7 @@ function readBody(body = {}) {
   const quantity = toNumber(body.quantity, 0);
   const minStock = toNumber(body.minStock ?? body.minimumStock, 0);
   const purchasePrice = toNumber(body.purchasePrice, 0);
+  const sellingPrice = toNumber(body.sellingPrice, 0);
   const supplierId =
     body.supplierId == null || body.supplierId === ""
       ? null
@@ -65,8 +67,8 @@ function readBody(body = {}) {
 
   if (!name) return { error: "Ingredient name is required." };
   if (!UNITS.includes(unit)) return { error: "Choose a valid unit (kg, g, liter, ml, pcs)." };
-  if (quantity < 0 || minStock < 0 || purchasePrice < 0) {
-    return { error: "Stock, minimum stock, and purchase price cannot be negative." };
+  if (quantity < 0 || minStock < 0 || purchasePrice < 0 || sellingPrice < 0) {
+    return { error: "Stock, minimum stock, and prices cannot be negative." };
   }
   if (supplierId != null && (!Number.isInteger(supplierId) || supplierId < 1)) {
     return { error: "Invalid supplier." };
@@ -83,6 +85,7 @@ function readBody(body = {}) {
     quantity,
     minStock,
     purchasePrice,
+    sellingPrice,
     supplierId,
     expiryDate,
     notes,
@@ -90,25 +93,130 @@ function readBody(body = {}) {
   };
 }
 
-exports.dashboard = async (_req, res) => {
+exports.dashboard = async (req, res) => {
   try {
-    const [summary, low] = await Promise.all([
-      db.query(
-        `SELECT count(*)::int AS total,
-                count(*) FILTER (WHERE quantity > 0)::int AS available,
-                count(*) FILTER (WHERE quantity > 0 AND quantity <= min_stock)::int AS low,
-                count(*) FILTER (WHERE quantity <= 0)::int AS out,
-                COALESCE(sum(quantity * purchase_price), 0)::float AS value
-           FROM ingredients
-          WHERE is_active = true`
-      ),
-      db.query(
-        `${ITEM_SQL}
-          WHERE i.is_active = true AND i.quantity <= i.min_stock
-          ORDER BY i.quantity ASC, i.name
-          LIMIT 20`
-      ),
-    ]);
+    const dateFrom = String(req.query.dateFrom || "").trim();
+    const dateTo = String(req.query.dateTo || "").trim();
+    const moveParams = [];
+    const moveWhere = [];
+    if (dateFrom) {
+      moveParams.push(dateFrom);
+      moveWhere.push(`m.created_at >= $${moveParams.length}::date`);
+    }
+    if (dateTo) {
+      moveParams.push(dateTo);
+      moveWhere.push(`m.created_at < ($${moveParams.length}::date + 1)`);
+    }
+    const moveFilter = moveWhere.length ? `WHERE ${moveWhere.join(" AND ")}` : "";
+
+    const [summary, low, byCategory, movementTotals, monthly, topConsumption, recipes] =
+      await Promise.all([
+        db.query(
+          `SELECT count(*)::int AS total,
+                  count(*) FILTER (WHERE quantity > 0)::int AS available,
+                  count(*) FILTER (WHERE quantity > 0 AND quantity <= min_stock)::int AS low,
+                  count(*) FILTER (WHERE quantity <= 0)::int AS out,
+                  COALESCE(sum(quantity * purchase_price), 0)::float AS value
+             FROM ingredients
+            WHERE is_active = true`
+        ),
+        db.query(
+          `${ITEM_SQL}
+            WHERE i.is_active = true AND i.quantity <= i.min_stock
+            ORDER BY i.quantity ASC, i.name
+            LIMIT 20`
+        ),
+        db.query(
+          `SELECT category AS name,
+                  count(*)::int AS count,
+                  COALESCE(sum(quantity * purchase_price), 0)::float AS value
+             FROM ingredients
+            WHERE is_active = true
+            GROUP BY category
+            ORDER BY value DESC, name
+            LIMIT 8`
+        ),
+        db.query(
+          `SELECT
+              COALESCE(sum(quantity) FILTER (WHERE quantity > 0), 0)::float AS "stockIn",
+              COALESCE(sum(abs(quantity)) FILTER (WHERE quantity < 0), 0)::float AS "stockOut",
+              COALESCE(sum(abs(quantity)) FILTER (WHERE reason = 'Sale' AND quantity < 0), 0)::float AS consumption,
+              COALESCE(sum(abs(quantity)) FILTER (WHERE reason = 'Waste' AND quantity < 0), 0)::float AS wastage,
+              count(*) FILTER (WHERE quantity > 0)::int AS "stockInEvents",
+              count(*) FILTER (WHERE quantity < 0)::int AS "stockOutEvents"
+             FROM ingredient_movements m
+            ${moveFilter}`,
+          moveParams
+        ),
+        db.query(
+          `SELECT to_char(date_trunc('month', m.created_at), 'YYYY-MM') AS month,
+                  COALESCE(sum(quantity) FILTER (WHERE quantity > 0), 0)::float AS "stockIn",
+                  COALESCE(sum(abs(quantity)) FILTER (WHERE quantity < 0), 0)::float AS "stockOut",
+                  COALESCE(sum(abs(quantity)) FILTER (WHERE reason = 'Sale' AND quantity < 0), 0)::float AS consumption
+             FROM ingredient_movements m
+            WHERE m.created_at >= (date_trunc('month', now()) - interval '5 months')
+            GROUP BY 1
+            ORDER BY 1`
+        ),
+        db.query(
+          `SELECT i.name,
+                  i.unit,
+                  COALESCE(sum(abs(m.quantity)), 0)::float AS quantity,
+                  COALESCE(sum(abs(m.quantity) * i.purchase_price), 0)::float AS cost
+             FROM ingredient_movements m
+             JOIN ingredients i ON i.id = m.ingredient_id
+            WHERE m.reason = 'Sale' AND m.quantity < 0
+              ${moveWhere.length ? `AND ${moveWhere.join(" AND ")}` : ""}
+            GROUP BY i.id, i.name, i.unit
+            ORDER BY quantity DESC
+            LIMIT 8`,
+          moveParams
+        ),
+        db.query(
+          `SELECT count(*)::int AS total,
+                  count(*) FILTER (WHERE COALESCE(is_active, true))::int AS active
+             FROM recipes`
+        ),
+      ]);
+
+    const recipeCosts = await db.query(
+      `SELECT r.id,
+              r.name,
+              p.price::float AS "productPrice",
+              COALESCE((
+                SELECT sum(
+                  (ri.quantity * CASE
+                    WHEN lower(ri.unit) = 'kg' AND lower(ing.unit) = 'g' THEN 1000
+                    WHEN lower(ri.unit) = 'g' AND lower(ing.unit) = 'kg' THEN 0.001
+                    WHEN lower(ri.unit) IN ('liter','l') AND lower(ing.unit) = 'ml' THEN 1000
+                    WHEN lower(ri.unit) = 'ml' AND lower(ing.unit) IN ('liter','l') THEN 0.001
+                    ELSE 1
+                  END) * COALESCE(ing.purchase_price, 0)
+                )
+                FROM recipe_ingredients ri
+                JOIN ingredients ing ON ing.id = ri.ingredient_id
+               WHERE ri.recipe_id = r.id
+              ), 0)::float AS "estimatedCost"
+         FROM recipes r
+         JOIN products p ON p.id = r.product_id
+        WHERE COALESCE(r.is_active, true) = true
+        ORDER BY r.updated_at DESC
+        LIMIT 8`
+    );
+
+    const costing = recipeCosts.rows.map((row) => {
+      const cost = round2(row.estimatedCost);
+      const sell = round2(row.productPrice);
+      const profit = round2(sell - cost);
+      return {
+        id: row.id,
+        name: row.name,
+        estimatedCost: cost,
+        productPrice: sell,
+        estimatedMargin: profit,
+        marginPercent: sell > 0 ? round2((profit / sell) * 100) : 0,
+      };
+    });
 
     res.json({
       summary: {
@@ -117,8 +225,20 @@ exports.dashboard = async (_req, res) => {
         lowStockItems: summary.rows[0].low,
         outOfStockItems: summary.rows[0].out,
         totalInventoryValue: round2(summary.rows[0].value),
+        totalRecipes: recipes.rows[0].total,
+        activeRecipes: recipes.rows[0].active,
+        stockIn: round2(movementTotals.rows[0].stockIn),
+        stockOut: round2(movementTotals.rows[0].stockOut),
+        consumption: round2(movementTotals.rows[0].consumption),
+        wastage: round2(movementTotals.rows[0].wastage),
+        stockInEvents: movementTotals.rows[0].stockInEvents,
+        stockOutEvents: movementTotals.rows[0].stockOutEvents,
       },
       alerts: low.rows,
+      byCategory: byCategory.rows,
+      monthly: monthly.rows,
+      topConsumption: topConsumption.rows,
+      recipeCosting: costing,
       units: UNITS,
       reasons: MOVE_REASONS,
     });
@@ -177,8 +297,8 @@ exports.create = async (req, res) => {
 
     const result = await db.query(
       `INSERT INTO ingredients
-         (name, category, sku, unit, quantity, min_stock, purchase_price, supplier_id, expiry_date, notes, is_active)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
+         (name, category, sku, unit, quantity, min_stock, purchase_price, selling_price, supplier_id, expiry_date, notes, is_active)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
        RETURNING id`,
       [
         body.name,
@@ -188,6 +308,7 @@ exports.create = async (req, res) => {
         body.quantity,
         body.minStock,
         body.purchasePrice,
+        body.sellingPrice,
         body.supplierId,
         body.expiryDate,
         body.notes,
@@ -232,12 +353,13 @@ exports.update = async (req, res) => {
               unit = $4,
               min_stock = $5,
               purchase_price = $6,
-              supplier_id = $7,
-              expiry_date = $8,
-              notes = $9,
-              is_active = $10,
+              selling_price = $7,
+              supplier_id = $8,
+              expiry_date = $9,
+              notes = $10,
+              is_active = $11,
               updated_at = now()
-        WHERE id = $11
+        WHERE id = $12
         RETURNING id`,
       [
         body.name,
@@ -246,6 +368,7 @@ exports.update = async (req, res) => {
         body.unit,
         body.minStock,
         body.purchasePrice,
+        body.sellingPrice,
         body.supplierId,
         body.expiryDate,
         body.notes,

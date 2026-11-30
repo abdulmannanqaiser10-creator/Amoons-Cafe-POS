@@ -174,7 +174,8 @@ export const adminApi = {
       api.get(`/admin/inventory/${productId}/movements`).then((r) => r.data),
   },
   ingredients: {
-    dashboard: () => api.get("/admin/ingredients/dashboard").then((r) => r.data),
+    dashboard: (params) =>
+      api.get("/admin/ingredients/dashboard", { params }).then((r) => r.data),
     list: (params) => api.get("/admin/ingredients", { params }).then((r) => r.data),
     create: (payload) => api.post("/admin/ingredients", payload).then((r) => r.data),
     update: (id, payload) =>

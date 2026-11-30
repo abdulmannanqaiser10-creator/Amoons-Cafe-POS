@@ -365,6 +365,7 @@ const STEPS = [
         quantity        NUMERIC(14,3) NOT NULL DEFAULT 0,
         min_stock       NUMERIC(14,3) NOT NULL DEFAULT 0,
         purchase_price  NUMERIC(14,4) NOT NULL DEFAULT 0,
+        selling_price   NUMERIC(14,4) NOT NULL DEFAULT 0,
         supplier_id     INTEGER,
         expiry_date     DATE,
         notes           TEXT,
@@ -378,6 +379,11 @@ const STEPS = [
         CONSTRAINT ingredients_unit_check
           CHECK (lower(unit) IN ('kg','g','liter','l','ml','pcs','piece'))
       );
+
+      ALTER TABLE ingredients ADD COLUMN IF NOT EXISTS selling_price NUMERIC(14,4) NOT NULL DEFAULT 0;
+      ALTER TABLE ingredients DROP CONSTRAINT IF EXISTS ingredients_selling_check;
+      ALTER TABLE ingredients
+        ADD CONSTRAINT ingredients_selling_check CHECK (selling_price >= 0);
 
       CREATE UNIQUE INDEX IF NOT EXISTS uniq_ingredients_name ON ingredients (lower(name));
       CREATE UNIQUE INDEX IF NOT EXISTS uniq_ingredients_sku

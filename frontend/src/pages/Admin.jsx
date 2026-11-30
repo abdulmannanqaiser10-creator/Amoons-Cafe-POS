@@ -36,20 +36,43 @@ import {
 } from "../components/Icons";
 import "./AdminPanel.css";
 
-const NAV_ITEMS = [
-  { to: "/admin", end: true, label: "Dashboard", Glyph: ChartIcon },
-  { to: "/admin/orders", label: "Orders", Glyph: ClipboardIcon },
-  { to: "/admin/menu", label: "Menu Items", Glyph: CutleryIcon },
-  { to: "/admin/categories", label: "Categories", Glyph: FlagIcon },
-  { to: "/admin/inventory", label: "Inventory", Glyph: BagIcon },
-  { to: "/admin/recipes", label: "Recipes", Glyph: CutleryIcon },
-  { to: "/admin/tables", label: "Tables", Glyph: MapPinIcon },
-  { to: "/admin/customers", label: "Customers", Glyph: UserIcon },
-  { to: "/admin/rewards", label: "Rewards", Glyph: WalletIcon },
-  { to: "/admin/reports", label: "Reports", Glyph: TrendingIcon },
-  { to: "/admin/staff", label: "Staff", Glyph: UserIcon },
-  { to: "/admin/settings", label: "Settings", Glyph: GearIcon },
-  { to: "/admin/integrations", label: "Integrations", Glyph: UsbIcon },
+const NAV_GROUPS = [
+  {
+    label: "Overview",
+    items: [
+      { to: "/admin", end: true, label: "Dashboard", Glyph: ChartIcon },
+      { to: "/admin/orders", label: "Orders", Glyph: ClipboardIcon },
+      { to: "/admin/reports", label: "Reports", Glyph: TrendingIcon },
+    ],
+  },
+  {
+    label: "Catalogue",
+    items: [
+      { to: "/admin/menu", label: "Menu Items", Glyph: CutleryIcon },
+      { to: "/admin/categories", label: "Categories", Glyph: FlagIcon },
+      { to: "/admin/recipes", label: "Recipes", Glyph: CutleryIcon },
+    ],
+  },
+  {
+    label: "Inventory",
+    items: [{ to: "/admin/inventory", label: "Inventory Hub", Glyph: BagIcon }],
+  },
+  {
+    label: "Operations",
+    items: [
+      { to: "/admin/tables", label: "Tables", Glyph: MapPinIcon },
+      { to: "/admin/customers", label: "Customers", Glyph: UserIcon },
+      { to: "/admin/rewards", label: "Rewards", Glyph: WalletIcon },
+      { to: "/admin/staff", label: "Staff", Glyph: UserIcon },
+    ],
+  },
+  {
+    label: "System",
+    items: [
+      { to: "/admin/settings", label: "Settings", Glyph: GearIcon },
+      { to: "/admin/integrations", label: "Integrations", Glyph: UsbIcon },
+    ],
+  },
 ];
 
 function MenuGlyph({ open }) {
@@ -253,19 +276,24 @@ function Admin() {
         </div>
 
         <nav className="ad-nav" aria-label="Admin sections">
-          {NAV_ITEMS.map(({ to, label, end, Glyph }) => (
-            <NavLink
-              key={to}
-              to={to}
-              end={end}
-              title={label}
-              className={({ isActive }) => `ad-nav-link${isActive ? " ad-nav-link--on" : ""}`}
-            >
-              <span className="ad-nav-icon">
-                <Glyph />
-              </span>
-              <span className="ad-nav-label">{label}</span>
-            </NavLink>
+          {NAV_GROUPS.map((group) => (
+            <div className="ad-nav-group" key={group.label}>
+              <p className="ad-nav-group-label">{group.label}</p>
+              {group.items.map(({ to, label, end, Glyph }) => (
+                <NavLink
+                  key={to}
+                  to={to}
+                  end={end}
+                  title={label}
+                  className={({ isActive }) => `ad-nav-link${isActive ? " ad-nav-link--on" : ""}`}
+                >
+                  <span className="ad-nav-icon">
+                    <Glyph />
+                  </span>
+                  <span className="ad-nav-label">{label}</span>
+                </NavLink>
+              ))}
+            </div>
           ))}
         </nav>
 
