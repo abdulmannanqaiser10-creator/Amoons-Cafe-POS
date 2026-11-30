@@ -4,7 +4,6 @@ import useResource from "../../components/admin/useResource";
 import { adminApi } from "../../api/client";
 import { formatDateTime, formatMoney } from "../../utils/format";
 import {
-  AdHead,
   AdPanel,
   AdRefresh,
   AdState,
@@ -353,8 +352,11 @@ function InventoryManagement({ onChanged }) {
 
   if (status !== "ready") {
     return (
-      <div className="ad-page">
-        <AdHead title="Inventory" sub="" actions={<AdRefresh onClick={reload} busy={status === "loading"} />} />
+      <div className="ad-page ad-page--inventory">
+        <div className="ad-page-intro">
+          <p className="ad-page-intro-copy">Loading inventory from the database…</p>
+          <AdRefresh onClick={reload} busy={status === "loading"} />
+        </div>
         <AdState status={status} error={error} onRetry={reload} />
       </div>
     );
@@ -362,11 +364,12 @@ function InventoryManagement({ onChanged }) {
 
   return (
     <div className="ad-page ad-page--inventory">
-      <AdHead
-        title="Inventory Management"
-        sub="Track ingredients, stock movements, purchases, and suppliers in one place."
-        actions={<AdRefresh onClick={reload} busy={false} />}
-      />
+      <div className="ad-page-intro">
+        <p className="ad-page-intro-copy">
+          Track ingredients, stock movements, purchases, and suppliers in one place.
+        </p>
+        <AdRefresh onClick={reload} busy={false} />
+      </div>
 
       {notice ? <div className="ad-toast ad-toast--success" role="status">{notice}</div> : null}
       {errors && !formOpen && !adjusting && !supplierFormOpen && !purchaseOpen ? (
@@ -390,7 +393,7 @@ function InventoryManagement({ onChanged }) {
 
       {tab === "dashboard" ? (
         <>
-          <section className="ad-stat-grid" aria-label="Inventory summary">
+          <section className="ad-stat-grid ad-stat-grid--inventory" aria-label="Inventory summary">
             <article className="ad-stat ad-stat--brand">
               <span className="ad-stat-icon"><BagIcon /></span>
               <div>
@@ -430,7 +433,11 @@ function InventoryManagement({ onChanged }) {
 
           <AdPanel title="Stock alerts" sub="Ingredients at or below minimum">
             {alerts.length === 0 ? (
-              <p className="ad-blank">All ingredients are above minimum stock.</p>
+              <div className="ad-empty-state ad-empty-state--compact">
+                <div className="ad-empty-icon" aria-hidden="true"><BagIcon /></div>
+                <h3>Stock looks healthy</h3>
+                <p>All ingredients are currently above their minimum stock levels.</p>
+              </div>
             ) : (
               <div className="ad-table-wrap">
                 <table className="ad-table">
@@ -465,31 +472,45 @@ function InventoryManagement({ onChanged }) {
 
       {tab === "ingredients" || tab === "stock" || tab === "alerts" ? (
         <>
-          <div className="ad-toolbar">
-            <label className="ad-search">
-              <SearchIcon />
-              <input
-                value={searchDraft}
-                onChange={(event) => setSearchDraft(event.target.value)}
-                placeholder="Search ingredients…"
-              />
-            </label>
-            <select value={level} onChange={(event) => setLevel(event.target.value)}>
-              <option value="">All levels</option>
-              <option value="low">Low stock</option>
-              <option value="out">Out of stock</option>
-            </select>
-            <button type="button" className="om-btn om-btn--primary" onClick={openCreate}>
-              <PlusIcon /> Add ingredient
-            </button>
-          </div>
-
           <AdPanel
             title={tab === "alerts" ? "Low / out of stock" : tab === "stock" ? "Stock management" : "Ingredients"}
             sub={`${(tab === "alerts" ? lowItems : items).length} shown`}
+            actions={
+              <div className="ad-toolbar ad-toolbar--inline">
+                <label className="ad-search">
+                  <SearchIcon />
+                  <input
+                    value={searchDraft}
+                    onChange={(event) => setSearchDraft(event.target.value)}
+                    placeholder="Search ingredients…"
+                    aria-label="Search ingredients"
+                  />
+                </label>
+                <select
+                  className="ad-select"
+                  value={level}
+                  onChange={(event) => setLevel(event.target.value)}
+                  aria-label="Filter by stock level"
+                >
+                  <option value="">All levels</option>
+                  <option value="low">Low stock</option>
+                  <option value="out">Out of stock</option>
+                </select>
+                <button type="button" className="om-btn om-btn--primary" onClick={openCreate}>
+                  <PlusIcon className="om-btn-icon" /> Add ingredient
+                </button>
+              </div>
+            }
           >
             {(tab === "alerts" ? lowItems : items).length === 0 ? (
-              <p className="ad-blank">No ingredients match this view.</p>
+              <div className="ad-empty-state ad-empty-state--compact">
+                <div className="ad-empty-icon" aria-hidden="true"><BagIcon /></div>
+                <h3>No ingredients match</h3>
+                <p>Try another search, clear filters, or add a new ingredient.</p>
+                <button type="button" className="om-btn om-btn--primary" onClick={openCreate}>
+                  <PlusIcon className="om-btn-icon" /> Add ingredient
+                </button>
+              </div>
             ) : (
               <div className="ad-table-wrap">
                 <table className="ad-table">
@@ -576,7 +597,10 @@ function InventoryManagement({ onChanged }) {
           </div>
           <AdPanel title="Suppliers" sub={`${suppliers.length} active`}>
             {suppliers.length === 0 ? (
-              <p className="ad-blank">No suppliers yet.</p>
+              <div className="ad-empty-state ad-empty-state--compact">
+                <h3>No suppliers yet</h3>
+                <p>Add supplier contacts to link them with ingredients and purchases.</p>
+              </div>
             ) : (
               <div className="ad-table-wrap">
                 <table className="ad-table">
@@ -654,7 +678,10 @@ function InventoryManagement({ onChanged }) {
           </div>
           <AdPanel title="Purchases" sub={`${purchases.length} recent`}>
             {purchases.length === 0 ? (
-              <p className="ad-blank">No purchases recorded yet.</p>
+              <div className="ad-empty-state ad-empty-state--compact">
+                <h3>No purchases yet</h3>
+                <p>Record a purchase to increase ingredient stock with invoice tracking.</p>
+              </div>
             ) : (
               <div className="ad-table-wrap">
                 <table className="ad-table">

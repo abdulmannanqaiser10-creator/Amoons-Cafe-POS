@@ -4,7 +4,6 @@ import useResource from "../../components/admin/useResource";
 import { adminApi } from "../../api/client";
 import { formatMoney } from "../../utils/format";
 import {
-  AdHead,
   AdPanel,
   AdRefresh,
   AdState,
@@ -208,32 +207,37 @@ function RecipeManagement({ onChanged }) {
 
   return (
     <div className="ad-page ad-page--recipes">
-      <AdHead
-        title="Recipe Management"
-        sub="Connect menu items to ingredients. Completed orders deduct stock once automatically."
-        actions={<AdRefresh onClick={reload} busy={status === "loading"} />}
-      />
+      <div className="ad-page-intro">
+        <p className="ad-page-intro-copy">
+          Link menu items to ingredients. Completed orders deduct stock once automatically.
+        </p>
+        <AdRefresh onClick={reload} busy={status === "loading"} />
+      </div>
 
       <section className="ad-stat-grid" aria-label="Recipe summary">
         <article className="ad-stat ad-stat--brand">
+          <span className="ad-stat-icon" aria-hidden="true"><PlusIcon /></span>
           <div>
             <span className="ad-stat-label">Total recipes</span>
             <strong className="ad-stat-value">{summary.totalRecipes}</strong>
           </div>
         </article>
         <article className="ad-stat ad-stat--sky">
+          <span className="ad-stat-icon" aria-hidden="true"><EditIcon /></span>
           <div>
             <span className="ad-stat-label">Active recipes</span>
             <strong className="ad-stat-value">{summary.activeRecipes}</strong>
           </div>
         </article>
         <article className="ad-stat ad-stat--sky">
+          <span className="ad-stat-icon" aria-hidden="true"><SearchIcon /></span>
           <div>
             <span className="ad-stat-label">Ingredients used</span>
             <strong className="ad-stat-value">{summary.ingredientsUsed}</strong>
           </div>
         </article>
         <article className="ad-stat ad-stat--brand">
+          <span className="ad-stat-icon" aria-hidden="true"><PlusIcon /></span>
           <div>
             <span className="ad-stat-label">Avg recipe cost</span>
             <strong className="ad-stat-value">{formatMoney(avgCost)}</strong>
@@ -263,91 +267,104 @@ function RecipeManagement({ onChanged }) {
         </AdPanel>
       ) : null}
 
-      <div className="ad-toolbar">
-        <label className="ad-search">
-          <SearchIcon />
-          <input
-            value={searchDraft}
-            onChange={(event) => setSearchDraft(event.target.value)}
-            placeholder="Search recipes…"
-          />
-        </label>
-        <button type="button" className="om-btn om-btn--primary" onClick={openCreate}>
-          <PlusIcon /> Add recipe
-        </button>
-      </div>
-
-      {status !== "ready" ? (
-        <AdState status={status} error={error} onRetry={reload} />
-      ) : (
-        <AdPanel title="All recipes" sub={`${recipes.length} linked menu items`}>
-          {recipes.length === 0 ? (
-            <p className="ad-blank">No recipes yet. Create one to start auto-deducting ingredients.</p>
-          ) : (
-            <div className="ad-table-wrap">
-              <table className="ad-table ad-table--recipes">
-                <thead>
-                  <tr>
-                    <th>Recipe</th>
-                    <th>Category</th>
-                    <th>Ingredients</th>
-                    <th>Cost / serving</th>
-                    <th>Sell price</th>
-                    <th>Profit</th>
-                    <th>Margin</th>
-                    <th>Status</th>
-                    <th />
-                  </tr>
-                </thead>
-                <tbody>
-                  {recipes.map((recipe) => (
-                    <tr key={recipe.id}>
-                      <td data-label="Recipe">
-                        <div className="ad-recipe-cell">
-                          <span className="ad-recipe-avatar" aria-hidden="true">
-                            {(recipe.name || "R").slice(0, 1).toUpperCase()}
-                          </span>
-                          <span>
-                            <strong>{recipe.name}</strong>
-                            <small className="ad-muted">{recipe.productName}</small>
-                          </span>
-                        </div>
-                      </td>
-                      <td data-label="Category">{recipe.category}</td>
-                      <td data-label="Ingredients">
-                        {(recipe.ingredients || []).length} items
-                        <div className="ad-muted ad-recipe-ing-preview">
-                          {(recipe.ingredients || [])
-                            .slice(0, 2)
-                            .map((ing) => `${ing.quantity}${ing.unit} ${ing.ingredientName}`)
-                            .join(" · ") || "—"}
-                        </div>
-                      </td>
-                      <td data-label="Cost">{formatMoney(recipe.estimatedCost)}</td>
-                      <td data-label="Sell">{formatMoney(recipe.productPrice)}</td>
-                      <td data-label="Profit">{formatMoney(recipe.estimatedMargin)}</td>
-                      <td data-label="Margin">{recipe.marginPercent ?? 0}%</td>
-                      <td data-label="Status">
-                        <span className={`ad-badge ad-badge--${recipe.isActive === false ? "gray" : "green"}`}>
-                          {recipe.isActive === false ? "Inactive" : "Active"}
+      <AdPanel
+        title="All recipes"
+        sub={recipes.length ? `${recipes.length} linked menu items` : "Build your first recipe"}
+        actions={
+          <div className="ad-toolbar ad-toolbar--inline">
+            <label className="ad-search">
+              <SearchIcon />
+              <input
+                value={searchDraft}
+                onChange={(event) => setSearchDraft(event.target.value)}
+                placeholder="Search recipes…"
+                aria-label="Search recipes"
+              />
+            </label>
+            <button type="button" className="om-btn om-btn--primary" onClick={openCreate}>
+              <PlusIcon className="om-btn-icon" /> Add recipe
+            </button>
+          </div>
+        }
+      >
+        {status !== "ready" ? (
+          <AdState status={status} error={error} onRetry={reload} />
+        ) : recipes.length === 0 ? (
+          <div className="ad-empty-state">
+            <div className="ad-empty-icon" aria-hidden="true"><PlusIcon /></div>
+            <h3>No recipes yet</h3>
+            <p>
+              Create a recipe for a menu item to calculate food cost and deduct ingredients when
+              orders are completed.
+            </p>
+            <button type="button" className="om-btn om-btn--primary" onClick={openCreate}>
+              <PlusIcon className="om-btn-icon" /> Create first recipe
+            </button>
+          </div>
+        ) : (
+          <div className="ad-table-wrap">
+            <table className="ad-table ad-table--recipes">
+              <thead>
+                <tr>
+                  <th>Recipe</th>
+                  <th>Category</th>
+                  <th>Ingredients</th>
+                  <th>Cost / serving</th>
+                  <th>Sell price</th>
+                  <th>Profit</th>
+                  <th>Margin</th>
+                  <th>Status</th>
+                  <th>Actions</th>
+                </tr>
+              </thead>
+              <tbody>
+                {recipes.map((recipe) => (
+                  <tr key={recipe.id}>
+                    <td data-label="Recipe">
+                      <div className="ad-recipe-cell">
+                        <span className="ad-recipe-avatar" aria-hidden="true">
+                          {(recipe.name || "R").slice(0, 1).toUpperCase()}
                         </span>
-                      </td>
-                      <td className="ad-row-actions">
-                        <button type="button" className="ad-icon-btn" onClick={() => openEdit(recipe)} title="Edit">
-                          <EditIcon />
-                        </button>
-                        <button type="button" className="ad-icon-btn" onClick={() => remove(recipe)} title="Delete">
-                          <TrashIcon />
-                        </button>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </AdPanel>
-      )}
+                        <span>
+                          <strong>{recipe.name}</strong>
+                          <small className="ad-muted">{recipe.productName}</small>
+                        </span>
+                      </div>
+                    </td>
+                    <td data-label="Category">{recipe.category}</td>
+                    <td data-label="Ingredients">
+                      <strong>{(recipe.ingredients || []).length}</strong>
+                      <div className="ad-muted ad-recipe-ing-preview">
+                        {(recipe.ingredients || [])
+                          .slice(0, 2)
+                          .map((ing) => `${ing.quantity}${ing.unit} ${ing.ingredientName}`)
+                          .join(" · ") || "—"}
+                      </div>
+                    </td>
+                    <td data-label="Cost">{formatMoney(recipe.estimatedCost)}</td>
+                    <td data-label="Sell">{formatMoney(recipe.productPrice)}</td>
+                    <td data-label="Profit">{formatMoney(recipe.estimatedMargin)}</td>
+                    <td data-label="Margin">{recipe.marginPercent ?? 0}%</td>
+                    <td data-label="Status">
+                      <span className={`ad-badge ad-badge--${recipe.isActive === false ? "gray" : "green"}`}>
+                        {recipe.isActive === false ? "Inactive" : "Active"}
+                      </span>
+                    </td>
+                    <td className="ad-row-actions" data-label="Actions">
+                      <button type="button" className="ad-icon-btn" onClick={() => openEdit(recipe)} title="Edit">
+                        <EditIcon />
+                      </button>
+                      <button type="button" className="ad-icon-btn" onClick={() => remove(recipe)} title="Delete">
+                        <TrashIcon />
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </AdPanel>
 
       {formOpen ? (
         <AdFormModal
