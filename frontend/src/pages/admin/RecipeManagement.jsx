@@ -14,9 +14,9 @@ import {
 import { PlusIcon, EditIcon, TrashIcon, SearchIcon } from "../../components/Icons";
 
 const emptyIngredient = () => ({
-  inventoryProductId: "",
+  ingredientId: "",
   quantity: "",
-  unit: "pcs",
+  unit: "g",
 });
 
 function RecipeManagement({ onChanged }) {
@@ -28,12 +28,15 @@ function RecipeManagement({ onChanged }) {
     productId: "",
     name: "",
     notes: "",
+    instructions: "",
+    isActive: true,
     ingredients: [emptyIngredient()],
   });
   const [errors, setErrors] = useState("");
   const [saving, setSaving] = useState(false);
   const [menuProducts, setMenuProducts] = useState([]);
-  const [inventoryItems, setInventoryItems] = useState([]);
+  const [ingredientsCatalog, setIngredientsCatalog] = useState([]);
+  const [dashboard, setDashboard] = useState(null);
 
   useEffect(() => {
     const timer = setTimeout(() => setQuery(searchDraft.trim()), 300);
@@ -41,13 +44,15 @@ function RecipeManagement({ onChanged }) {
   }, [searchDraft]);
 
   const load = useCallback(async () => {
-    const [recipes, products, inventory] = await Promise.all([
+    const [recipes, products, ingredients, dash] = await Promise.all([
       adminApi.recipes.list(query ? { q: query } : undefined),
       adminApi.products.list(),
-      adminApi.inventory.list(),
+      adminApi.ingredients.list(),
+      adminApi.recipes.dashboard().catch(() => null),
     ]);
     setMenuProducts(products.products || products || []);
-    setInventoryItems(inventory.items || []);
+    setIngredientsCatalog(ingredients.items || []);
+    setDashboard(dash);
     return { recipes: recipes.recipes || [] };
   }, [query]);
 
@@ -75,23 +80,30 @@ function RecipeManagement({ onChanged }) {
       productId: "",
       name: "",
       notes: "",
+      instructions: "",
+      isActive: true,
       ingredients: [emptyIngredient()],
     });
     setErrors("");
   };
 
   const openEdit = (recipe) => {
+    const lines = (recipe.ingredients || [])
+      .filter((ing) => ing.ingredientId)
+      .map((ing) => ({
+        ingredientId: String(ing.ingredientId),
+        quantity: String(ing.quantity),
+        unit: ing.unit || "g",
+      }));
     setEditing(recipe);
     setFormOpen(true);
     setForm({
       productId: String(recipe.productId),
       name: recipe.name || "",
       notes: recipe.notes || "",
-      ingredients: (recipe.ingredients || []).map((ing) => ({
-        inventoryProductId: String(ing.inventoryProductId),
-        quantity: String(ing.quantity),
-        unit: ing.unit || "pcs",
-      })),
+      instructions: recipe.instructions || "",
+      isActive: recipe.isActive !== false,
+      ingredients: lines.length ? lines : [emptyIngredient()],
     });
     setErrors("");
   };
@@ -107,14 +119,23 @@ function RecipeManagement({ onChanged }) {
 
   const estimatedCost = useMemo(() => {
     return (form.ingredients || []).reduce((sum, row) => {
-      const inv = inventoryItems.find(
-        (item) => Number(item.productId) === Number(row.inventoryProductId)
+      const ing = ingredientsCatalog.find(
+        (item) => Number(item.id) === Number(row.ingredientId)
       );
       const qty = Number(row.quantity) || 0;
-      const cost = Number(inv?.costPrice) || 0;
-      return sum + qty * cost;
+      const price = Number(ing?.purchasePrice) || 0;
+      if (!ing) return sum;
+      // Approximate: convert recipe unit into storage unit
+      let factor = 1;
+      const from = String(row.unit || "").toLowerCase();
+      const to = String(ing.unit || "").toLowerCase();
+      if (from === "kg" && to === "g") factor = 1000;
+      else if (from === "g" && to === "kg") factor = 0.001;
+      else if ((from === "liter" || from === "l") && to === "ml") factor = 1000;
+      else if (from === "ml" && (to === "liter" || to === "l")) factor = 0.001;
+      return sum + qty * factor * price;
     }, 0);
-  }, [form.ingredients, inventoryItems]);
+  }, [form.ingredients, ingredientsCatalog]);
 
   const save = async () => {
     setSaving(true);
@@ -124,12 +145,14 @@ function RecipeManagement({ onChanged }) {
         productId: Number(form.productId),
         name: form.name.trim(),
         notes: form.notes.trim(),
+        instructions: form.instructions.trim(),
+        isActive: form.isActive !== false,
         ingredients: (form.ingredients || [])
-          .filter((row) => row.inventoryProductId && Number(row.quantity) > 0)
+          .filter((row) => row.ingredientId && Number(row.quantity) > 0)
           .map((row) => ({
-            inventoryProductId: Number(row.inventoryProductId),
+            ingredientId: Number(row.ingredientId),
             quantity: Number(row.quantity),
-            unit: row.unit || "pcs",
+            unit: row.unit || "g",
           })),
       };
       if (!payload.productId) throw new Error("Select a menu item.");
@@ -145,12 +168,6 @@ function RecipeManagement({ onChanged }) {
       }
       setEditing(null);
       setFormOpen(false);
-      setForm({
-        productId: "",
-        name: "",
-        notes: "",
-        ingredients: [emptyIngredient()],
-      });
       await reload();
       if (onChanged) await onChanged();
     } catch (problem) {
@@ -171,12 +188,40 @@ function RecipeManagement({ onChanged }) {
     }
   };
 
+  const summary = dashboard?.summary || {
+    totalRecipes: recipes.length,
+    activeRecipes: recipes.filter((r) => r.isActive !== false).length,
+    ingredientsUsed: 0,
+  };
+
   return (
-    <div className="ad-recipe-block">
+    <div className="ad-page">
       <AdHead
         title="Recipe Management"
-        sub="Link menu items to inventory ingredients. Costs update from inventory prices; completing orders deducts recipe quantities."
+        sub="Link menu items to ingredients. Completing an order deducts recipe quantities once."
+        actions={<AdRefresh onClick={reload} busy={status === "loading"} />}
       />
+
+      <section className="om-cards" aria-label="Recipe summary">
+        <article className="om-card om-card--neutral">
+          <div className="om-card-body">
+            <span className="om-card-label">Total recipes</span>
+            <span className="om-card-value">{summary.totalRecipes}</span>
+          </div>
+        </article>
+        <article className="om-card om-card--neutral">
+          <div className="om-card-body">
+            <span className="om-card-label">Active</span>
+            <span className="om-card-value">{summary.activeRecipes}</span>
+          </div>
+        </article>
+        <article className="om-card om-card--neutral">
+          <div className="om-card-body">
+            <span className="om-card-label">Ingredients used</span>
+            <span className="om-card-value">{summary.ingredientsUsed}</span>
+          </div>
+        </article>
+      </section>
 
       <div className="ad-toolbar">
         <label className="ad-search">
@@ -187,18 +232,17 @@ function RecipeManagement({ onChanged }) {
             placeholder="Search recipes…"
           />
         </label>
-        <AdRefresh onClick={reload} />
-        <button type="button" className="ad-btn ad-btn--primary" onClick={openCreate}>
-          <PlusIcon /> New recipe
+        <button type="button" className="om-btn om-btn--primary" onClick={openCreate}>
+          <PlusIcon /> Add recipe
         </button>
       </div>
 
       {status !== "ready" ? (
         <AdState status={status} error={error} onRetry={reload} />
       ) : (
-        <AdPanel title="Recipes" sub={`${recipes.length} linked menu items`}>
+        <AdPanel title="All recipes" sub={`${recipes.length} linked menu items`}>
           {recipes.length === 0 ? (
-            <p className="ad-empty">No recipes yet. Create one to start auto-deducting ingredients.</p>
+            <p className="ad-blank">No recipes yet. Create one to start auto-deducting ingredients.</p>
           ) : (
             <div className="ad-table-wrap">
               <table className="ad-table">
@@ -207,7 +251,9 @@ function RecipeManagement({ onChanged }) {
                     <th>Recipe</th>
                     <th>Menu item</th>
                     <th>Ingredients</th>
-                    <th>Est. cost</th>
+                    <th>Cost</th>
+                    <th>Sell</th>
+                    <th>Gross profit</th>
                     <th>Margin</th>
                     <th />
                   </tr>
@@ -217,7 +263,9 @@ function RecipeManagement({ onChanged }) {
                     <tr key={recipe.id}>
                       <td data-label="Recipe">
                         <strong>{recipe.name}</strong>
-                        {recipe.notes ? <div className="ad-muted">{recipe.notes}</div> : null}
+                        {recipe.isActive === false ? (
+                          <div className="ad-muted">Inactive</div>
+                        ) : null}
                       </td>
                       <td data-label="Menu item">
                         {recipe.productName}
@@ -231,8 +279,10 @@ function RecipeManagement({ onChanged }) {
                           )
                           .join(", ") || "—"}
                       </td>
-                      <td data-label="Est. cost">{formatMoney(recipe.estimatedCost)}</td>
-                      <td data-label="Margin">{formatMoney(recipe.estimatedMargin)}</td>
+                      <td data-label="Cost">{formatMoney(recipe.estimatedCost)}</td>
+                      <td data-label="Sell">{formatMoney(recipe.productPrice)}</td>
+                      <td data-label="Gross profit">{formatMoney(recipe.estimatedMargin)}</td>
+                      <td data-label="Margin">{recipe.marginPercent ?? 0}%</td>
                       <td className="ad-row-actions">
                         <button type="button" className="ad-icon-btn" onClick={() => openEdit(recipe)} title="Edit">
                           <EditIcon />
@@ -256,12 +306,6 @@ function RecipeManagement({ onChanged }) {
           onClose={() => {
             setEditing(null);
             setFormOpen(false);
-            setForm({
-              productId: "",
-              name: "",
-              notes: "",
-              ingredients: [emptyIngredient()],
-            });
             setErrors("");
           }}
           onSubmit={(event) => {
@@ -303,6 +347,17 @@ function RecipeManagement({ onChanged }) {
             />
           </AdField>
 
+          <AdField label="Preparation instructions" htmlFor="recipe-instructions">
+            <textarea
+              id="recipe-instructions"
+              rows={3}
+              value={form.instructions}
+              onChange={(event) =>
+                setForm((prev) => ({ ...prev, instructions: event.target.value }))
+              }
+            />
+          </AdField>
+
           <AdField label="Notes" htmlFor="recipe-notes">
             <textarea
               id="recipe-notes"
@@ -312,6 +367,17 @@ function RecipeManagement({ onChanged }) {
             />
           </AdField>
 
+          <label className="ad-check">
+            <input
+              type="checkbox"
+              checked={form.isActive}
+              onChange={(event) =>
+                setForm((prev) => ({ ...prev, isActive: event.target.checked }))
+              }
+            />
+            Active recipe
+          </label>
+
           <div className="ad-recipe-ings">
             <div className="ad-recipe-ings-head">
               <strong>Ingredients</strong>
@@ -320,20 +386,20 @@ function RecipeManagement({ onChanged }) {
             {(form.ingredients || []).map((row, index) => (
               <div className="ad-recipe-ing-row" key={`ing-${index}`}>
                 <select
-                  value={row.inventoryProductId}
+                  value={row.ingredientId}
                   onChange={(event) => {
-                    const inv = inventoryItems.find(
-                      (item) => String(item.productId) === event.target.value
+                    const ing = ingredientsCatalog.find(
+                      (item) => String(item.id) === event.target.value
                     );
                     patchIngredient(index, {
-                      inventoryProductId: event.target.value,
-                      unit: inv?.unit || row.unit || "pcs",
+                      ingredientId: event.target.value,
+                      unit: ing?.unit || row.unit || "g",
                     });
                   }}
                 >
-                  <option value="">Inventory item…</option>
-                  {inventoryItems.map((item) => (
-                    <option key={item.productId} value={item.productId}>
+                  <option value="">Ingredient…</option>
+                  {ingredientsCatalog.map((item) => (
+                    <option key={item.id} value={item.id}>
                       {item.name} ({item.quantity} {item.unit})
                     </option>
                   ))}
@@ -348,13 +414,16 @@ function RecipeManagement({ onChanged }) {
                     patchIngredient(index, { quantity: event.target.value })
                   }
                 />
-                <input
-                  placeholder="Unit"
+                <select
                   value={row.unit}
                   onChange={(event) =>
                     patchIngredient(index, { unit: event.target.value })
                   }
-                />
+                >
+                  {["kg", "g", "liter", "ml", "pcs"].map((unit) => (
+                    <option key={unit} value={unit}>{unit}</option>
+                  ))}
+                </select>
                 <button
                   type="button"
                   className="ad-icon-btn"
@@ -372,7 +441,7 @@ function RecipeManagement({ onChanged }) {
             ))}
             <button
               type="button"
-              className="ad-btn ad-btn--ghost"
+              className="om-btn om-btn--ghost"
               onClick={() =>
                 setForm((prev) => ({
                   ...prev,

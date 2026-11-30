@@ -5,15 +5,17 @@ const {
   serverError,
   databaseProblem,
   round2,
-  toNumber,
   text,
 } = require("../helpers/http");
+const { convertQuantity, normUnit } = require("../services/ingredientStock");
 
 const RECIPE_SQL = `
   SELECT r.id,
          r.product_id AS "productId",
          r.name,
          r.notes,
+         r.instructions,
+         COALESCE(r.is_active, true) AS "isActive",
          r.created_at AS "createdAt",
          r.updated_at AS "updatedAt",
          p.name AS "productName",
@@ -27,39 +29,61 @@ const RECIPE_SQL = `
 const INGREDIENT_SQL = `
   SELECT ri.id,
          ri.recipe_id AS "recipeId",
+         ri.ingredient_id AS "ingredientId",
          ri.inventory_product_id AS "inventoryProductId",
          ri.quantity::float AS quantity,
          ri.unit,
-         p.name AS "ingredientName",
-         COALESCE(i.cost_price, 0)::float AS "costPrice",
-         COALESCE(i.quantity, 0)::float AS "stockOnHand",
-         COALESCE(i.unit, p.unit, ri.unit) AS "stockUnit"
+         COALESCE(ing.name, p.name) AS "ingredientName",
+         COALESCE(ing.purchase_price, i.cost_price, 0)::float AS "costPrice",
+         COALESCE(ing.quantity, i.quantity, 0)::float AS "stockOnHand",
+         COALESCE(ing.unit, i.unit, p.unit, ri.unit) AS "stockUnit"
     FROM recipe_ingredients ri
-    JOIN products p ON p.id = ri.inventory_product_id
+    LEFT JOIN ingredients ing ON ing.id = ri.ingredient_id
+    LEFT JOIN products p ON p.id = ri.inventory_product_id
     LEFT JOIN inventory_items i ON i.product_id = ri.inventory_product_id
 `;
 
 function mapRecipe(row, ingredients = []) {
   const lines = ingredients.map((ing) => {
-    const lineCost = round2((Number(ing.quantity) || 0) * (Number(ing.costPrice) || 0));
-    return { ...ing, lineCost };
+    const qty = Number(ing.quantity) || 0;
+    const costPrice = Number(ing.costPrice) || 0;
+    const stockUnit = ing.stockUnit || ing.unit;
+    const toStock = convertQuantity(qty, ing.unit, stockUnit);
+    const stockQty = toStock.error ? qty : toStock.quantity;
+    const lineCost = round2(stockQty * costPrice);
+    const unitCost =
+      qty > 0 ? round2(lineCost / qty) : round2(costPrice);
+    return {
+      ...ing,
+      unitCost,
+      lineCost,
+    };
   });
   const estimatedCost = round2(
     lines.reduce((sum, line) => sum + (Number(line.lineCost) || 0), 0)
   );
+  const productPrice = Number(row.productPrice) || 0;
+  const estimatedMargin = round2(productPrice - estimatedCost);
+  const marginPercent =
+    productPrice > 0 ? round2((estimatedMargin / productPrice) * 100) : 0;
+
   return {
     id: row.id,
     productId: row.productId,
     productName: row.productName,
-    productPrice: Number(row.productPrice) || 0,
+    productPrice,
     category: row.category,
     name: row.name,
     notes: row.notes || "",
+    instructions: row.instructions || "",
+    isActive: row.isActive !== false,
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
     ingredients: lines,
     estimatedCost,
-    estimatedMargin: round2((Number(row.productPrice) || 0) - estimatedCost),
+    estimatedMargin,
+    marginPercent,
+    costPerServing: estimatedCost,
   };
 }
 
@@ -68,7 +92,7 @@ async function loadIngredients(recipeIds) {
   const result = await db.query(
     `${INGREDIENT_SQL}
       WHERE ri.recipe_id = ANY($1::int[])
-      ORDER BY p.name`,
+      ORDER BY COALESCE(ing.name, p.name)`,
     [recipeIds]
   );
   const map = new Map();
@@ -82,32 +106,87 @@ async function loadIngredients(recipeIds) {
 
 function normalizeIngredients(raw) {
   if (!Array.isArray(raw) || raw.length === 0) {
-    return { error: "Add at least one ingredient from inventory." };
+    return { error: "Add at least one ingredient." };
   }
 
   const seen = new Set();
   const ingredients = [];
 
   for (const entry of raw) {
-    const inventoryProductId = Math.trunc(Number(entry?.inventoryProductId));
+    const ingredientId = Math.trunc(Number(entry?.ingredientId));
+    const legacyProductId = Math.trunc(Number(entry?.inventoryProductId));
     const quantity = Number(entry?.quantity);
-    const unit = text(entry?.unit, 40) || "pcs";
+    const unit = normUnit(entry?.unit || "g");
 
-    if (!Number.isInteger(inventoryProductId) || inventoryProductId < 1) {
-      return { error: "Every ingredient must reference an inventory product." };
+    if (Number.isInteger(ingredientId) && ingredientId > 0) {
+      if (!Number.isFinite(quantity) || quantity <= 0) {
+        return { error: "Ingredient quantities must be greater than zero." };
+      }
+      if (seen.has(`i:${ingredientId}`)) {
+        return { error: "Each ingredient can only appear once in a recipe." };
+      }
+      seen.add(`i:${ingredientId}`);
+      ingredients.push({ ingredientId, inventoryProductId: null, quantity, unit });
+      continue;
     }
-    if (!Number.isFinite(quantity) || quantity <= 0) {
-      return { error: "Ingredient quantities must be greater than zero." };
+
+    if (Number.isInteger(legacyProductId) && legacyProductId > 0) {
+      if (!Number.isFinite(quantity) || quantity <= 0) {
+        return { error: "Ingredient quantities must be greater than zero." };
+      }
+      if (seen.has(`p:${legacyProductId}`)) {
+        return { error: "Each inventory item can only appear once in a recipe." };
+      }
+      seen.add(`p:${legacyProductId}`);
+      ingredients.push({
+        ingredientId: null,
+        inventoryProductId: legacyProductId,
+        quantity,
+        unit,
+      });
+      continue;
     }
-    if (seen.has(inventoryProductId)) {
-      return { error: "Each inventory item can only appear once in a recipe." };
-    }
-    seen.add(inventoryProductId);
-    ingredients.push({ inventoryProductId, quantity, unit });
+
+    return { error: "Every line must reference an ingredient." };
   }
 
   return { ingredients };
 }
+
+exports.dashboard = async (_req, res) => {
+  try {
+    const [summary, recent] = await Promise.all([
+      db.query(
+        `SELECT count(*)::int AS total,
+                count(*) FILTER (WHERE COALESCE(is_active, true))::int AS active,
+                (
+                  SELECT count(DISTINCT COALESCE(ingredient_id, inventory_product_id))::int
+                    FROM recipe_ingredients
+                ) AS ingredients_used
+           FROM recipes`
+      ),
+      db.query(
+        `${RECIPE_SQL}
+         ORDER BY r.updated_at DESC
+         LIMIT 8`
+      ),
+    ]);
+
+    const recentIds = recent.rows.map((row) => row.id);
+    const ingredients = await loadIngredients(recentIds);
+
+    res.json({
+      summary: {
+        totalRecipes: summary.rows[0].total,
+        activeRecipes: summary.rows[0].active,
+        ingredientsUsed: summary.rows[0].ingredients_used,
+      },
+      recent: recent.rows.map((row) => mapRecipe(row, ingredients.get(row.id) || [])),
+    });
+  } catch (error) {
+    serverError(res, error);
+  }
+};
 
 exports.list = async (req, res) => {
   try {
@@ -119,6 +198,8 @@ exports.list = async (req, res) => {
         `(lower(r.name) LIKE $${params.length} OR lower(p.name) LIKE $${params.length})`
       );
     }
+    if (req.query.active === "1") where.push("COALESCE(r.is_active, true) = true");
+    if (req.query.active === "0") where.push("COALESCE(r.is_active, true) = false");
 
     const result = await db.query(
       `${RECIPE_SQL}
@@ -156,6 +237,8 @@ exports.create = async (req, res) => {
     const productId = Math.trunc(Number(req.body?.productId));
     const name = text(req.body?.name, 160);
     const notes = text(req.body?.notes, 500);
+    const instructions = text(req.body?.instructions, 4000);
+    const isActive = req.body?.isActive !== false;
     const normalized = normalizeIngredients(req.body?.ingredients);
 
     if (!Number.isInteger(productId) || productId < 1) {
@@ -176,32 +259,52 @@ exports.create = async (req, res) => {
     }
 
     for (const line of normalized.ingredients) {
-      if (line.inventoryProductId === productId) {
-        await client.query("ROLLBACK");
-        return badRequest(res, "A recipe cannot use its own menu product as an ingredient.");
-      }
-      const ingredient = await client.query(
-        `SELECT p.id, i.id AS item_id
-           FROM products p
-           LEFT JOIN inventory_items i ON i.product_id = p.id
-          WHERE p.id = $1`,
-        [line.inventoryProductId]
-      );
-      if (!ingredient.rowCount) {
-        await client.query("ROLLBACK");
-        return badRequest(res, "One of the ingredients is not a valid product.");
-      }
-      if (!ingredient.rows[0].item_id) {
-        await client.query(
-          `INSERT INTO inventory_items (product_id, quantity, unit)
-           VALUES ($1, 0, $2)
-           ON CONFLICT (product_id) DO NOTHING`,
-          [line.inventoryProductId, line.unit]
+      if (line.ingredientId) {
+        const ingredient = await client.query(
+          "SELECT id, unit FROM ingredients WHERE id = $1 AND is_active = true",
+          [line.ingredientId]
         );
-        await client.query(
-          "UPDATE products SET track_stock = true, updated_at = now() WHERE id = $1",
+        if (!ingredient.rowCount) {
+          await client.query("ROLLBACK");
+          return badRequest(res, "One of the ingredients is missing or inactive.");
+        }
+        const converted = convertQuantity(
+          line.quantity,
+          line.unit,
+          ingredient.rows[0].unit
+        );
+        if (converted.error) {
+          await client.query("ROLLBACK");
+          return badRequest(res, converted.error);
+        }
+      } else if (line.inventoryProductId) {
+        if (line.inventoryProductId === productId) {
+          await client.query("ROLLBACK");
+          return badRequest(res, "A recipe cannot use its own menu product as an ingredient.");
+        }
+        const ingredient = await client.query(
+          `SELECT p.id, i.id AS item_id
+             FROM products p
+             LEFT JOIN inventory_items i ON i.product_id = p.id
+            WHERE p.id = $1`,
           [line.inventoryProductId]
         );
+        if (!ingredient.rowCount) {
+          await client.query("ROLLBACK");
+          return badRequest(res, "One of the ingredients is not a valid product.");
+        }
+        if (!ingredient.rows[0].item_id) {
+          await client.query(
+            `INSERT INTO inventory_items (product_id, quantity, unit)
+             VALUES ($1, 0, $2)
+             ON CONFLICT (product_id) DO NOTHING`,
+            [line.inventoryProductId, line.unit]
+          );
+          await client.query(
+            "UPDATE products SET track_stock = true, updated_at = now() WHERE id = $1",
+            [line.inventoryProductId]
+          );
+        }
       }
     }
 
@@ -215,18 +318,25 @@ exports.create = async (req, res) => {
     }
 
     const created = await client.query(
-      `INSERT INTO recipes (product_id, name, notes)
-       VALUES ($1, $2, $3)
+      `INSERT INTO recipes (product_id, name, notes, instructions, is_active)
+       VALUES ($1, $2, $3, $4, $5)
        RETURNING id`,
-      [productId, name, notes]
+      [productId, name, notes, instructions, isActive]
     );
     const recipeId = created.rows[0].id;
 
     for (const line of normalized.ingredients) {
       await client.query(
-        `INSERT INTO recipe_ingredients (recipe_id, inventory_product_id, quantity, unit)
-         VALUES ($1, $2, $3, $4)`,
-        [recipeId, line.inventoryProductId, line.quantity, line.unit]
+        `INSERT INTO recipe_ingredients
+           (recipe_id, ingredient_id, inventory_product_id, quantity, unit)
+         VALUES ($1, $2, $3, $4, $5)`,
+        [
+          recipeId,
+          line.ingredientId,
+          line.inventoryProductId,
+          line.quantity,
+          line.unit,
+        ]
       );
     }
 
@@ -260,6 +370,8 @@ exports.update = async (req, res) => {
 
     const name = text(req.body?.name, 160);
     const notes = text(req.body?.notes, 500);
+    const instructions = text(req.body?.instructions, 4000);
+    const isActive = req.body?.isActive !== false;
     const productIdRaw = req.body?.productId;
     const productId =
       productIdRaw == null || productIdRaw === ""
@@ -306,47 +418,54 @@ exports.update = async (req, res) => {
     }
 
     for (const line of normalized.ingredients) {
-      if (line.inventoryProductId === nextProductId) {
+      if (line.ingredientId) {
+        const ingredient = await client.query(
+          "SELECT id, unit FROM ingredients WHERE id = $1 AND is_active = true",
+          [line.ingredientId]
+        );
+        if (!ingredient.rowCount) {
+          await client.query("ROLLBACK");
+          return badRequest(res, "One of the ingredients is missing or inactive.");
+        }
+        const converted = convertQuantity(
+          line.quantity,
+          line.unit,
+          ingredient.rows[0].unit
+        );
+        if (converted.error) {
+          await client.query("ROLLBACK");
+          return badRequest(res, converted.error);
+        }
+      } else if (line.inventoryProductId === nextProductId) {
         await client.query("ROLLBACK");
         return badRequest(res, "A recipe cannot use its own menu product as an ingredient.");
-      }
-      const ingredient = await client.query(
-        `SELECT p.id, i.id AS item_id
-           FROM products p
-           LEFT JOIN inventory_items i ON i.product_id = p.id
-          WHERE p.id = $1`,
-        [line.inventoryProductId]
-      );
-      if (!ingredient.rowCount) {
-        await client.query("ROLLBACK");
-        return badRequest(res, "One of the ingredients is not a valid product.");
-      }
-      if (!ingredient.rows[0].item_id) {
-        await client.query(
-          `INSERT INTO inventory_items (product_id, quantity, unit)
-           VALUES ($1, 0, $2)
-           ON CONFLICT (product_id) DO NOTHING`,
-          [line.inventoryProductId, line.unit]
-        );
-        await client.query(
-          "UPDATE products SET track_stock = true, updated_at = now() WHERE id = $1",
-          [line.inventoryProductId]
-        );
       }
     }
 
     await client.query(
       `UPDATE recipes
-          SET product_id = $1, name = $2, notes = $3, updated_at = now()
-        WHERE id = $4`,
-      [nextProductId, name, notes, id]
+          SET product_id = $1,
+              name = $2,
+              notes = $3,
+              instructions = $4,
+              is_active = $5,
+              updated_at = now()
+        WHERE id = $6`,
+      [nextProductId, name, notes, instructions, isActive, id]
     );
     await client.query("DELETE FROM recipe_ingredients WHERE recipe_id = $1", [id]);
     for (const line of normalized.ingredients) {
       await client.query(
-        `INSERT INTO recipe_ingredients (recipe_id, inventory_product_id, quantity, unit)
-         VALUES ($1, $2, $3, $4)`,
-        [id, line.inventoryProductId, line.quantity, line.unit]
+        `INSERT INTO recipe_ingredients
+           (recipe_id, ingredient_id, inventory_product_id, quantity, unit)
+         VALUES ($1, $2, $3, $4, $5)`,
+        [
+          id,
+          line.ingredientId,
+          line.inventoryProductId,
+          line.quantity,
+          line.unit,
+        ]
       );
     }
 
@@ -389,7 +508,7 @@ exports.remove = async (req, res) => {
   }
 };
 
-/** Shared helper for order stock resolution. */
+/** Shared helper for legacy catalogue soft-check paths. */
 exports.loadRecipeDeductions = async (client, productQuantities) => {
   const productIds = [...productQuantities.keys()];
   if (!productIds.length) return { recipeProductIds: new Set(), deductions: [] };
@@ -397,12 +516,16 @@ exports.loadRecipeDeductions = async (client, productQuantities) => {
   const recipes = await client.query(
     `SELECT r.product_id AS "productId",
             ri.inventory_product_id AS "inventoryProductId",
+            ri.ingredient_id AS "ingredientId",
             ri.quantity::float AS quantity,
-            p.name AS name
+            ri.unit,
+            COALESCE(ing.name, p.name) AS name
        FROM recipes r
        JOIN recipe_ingredients ri ON ri.recipe_id = r.id
-       JOIN products p ON p.id = ri.inventory_product_id
-      WHERE r.product_id = ANY($1::int[])`,
+       LEFT JOIN ingredients ing ON ing.id = ri.ingredient_id
+       LEFT JOIN products p ON p.id = ri.inventory_product_id
+      WHERE r.product_id = ANY($1::int[])
+        AND COALESCE(r.is_active, true) = true`,
     [productIds]
   );
 
@@ -414,6 +537,8 @@ exports.loadRecipeDeductions = async (client, productQuantities) => {
   for (const row of recipes.rows) {
     const portions = Number(productQuantities.get(Number(row.productId))) || 0;
     if (portions <= 0) continue;
+    if (row.ingredientId) continue; // handled by ingredientStock path
+    if (!row.inventoryProductId) continue;
     const needed = round2(portions * Number(row.quantity));
     const key = Number(row.inventoryProductId);
     const existing = deductionsMap.get(key);

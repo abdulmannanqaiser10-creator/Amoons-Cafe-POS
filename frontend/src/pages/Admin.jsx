@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import AdminDashboard from "./admin/Dashboard";
 import CategoriesManagement from "./admin/CategoriesManagement";
 import InventoryManagement from "./admin/InventoryManagement";
+import RecipeManagement from "./admin/RecipeManagement";
 import MenuManagement from "./admin/MenuManagement";
 import Reports from "./admin/Reports";
 import Rewards from "./admin/Rewards";
@@ -41,6 +42,7 @@ const NAV_ITEMS = [
   { to: "/admin/menu", label: "Menu Items", Glyph: CutleryIcon },
   { to: "/admin/categories", label: "Categories", Glyph: FlagIcon },
   { to: "/admin/inventory", label: "Inventory", Glyph: BagIcon },
+  { to: "/admin/recipes", label: "Recipes", Glyph: CutleryIcon },
   { to: "/admin/tables", label: "Tables", Glyph: MapPinIcon },
   { to: "/admin/customers", label: "Customers", Glyph: UserIcon },
   { to: "/admin/rewards", label: "Rewards", Glyph: WalletIcon },
@@ -135,13 +137,22 @@ function Admin() {
 
   useEffect(() => {
     let active = true;
-    adminApi.inventory
-      .list()
+    adminApi.ingredients
+      .dashboard()
       .then((data) => {
         if (!active) return;
-        setAlerts((data.summary?.low ?? 0) + (data.summary?.out ?? 0));
+        const summary = data.summary || {};
+        setAlerts((summary.lowStockItems ?? 0) + (summary.outOfStockItems ?? 0));
       })
-      .catch(() => {});
+      .catch(() => {
+        adminApi.inventory
+          .list()
+          .then((data) => {
+            if (!active) return;
+            setAlerts((data.summary?.low ?? 0) + (data.summary?.out ?? 0));
+          })
+          .catch(() => {});
+      });
     return () => {
       active = false;
     };
@@ -351,6 +362,7 @@ function Admin() {
             <Route path="menu" element={<MenuManagement onChanged={sync} />} />
             <Route path="categories" element={<CategoriesManagement onChanged={sync} />} />
             <Route path="inventory" element={<InventoryManagement onChanged={sync} />} />
+            <Route path="recipes" element={<RecipeManagement onChanged={sync} />} />
             <Route path="staff" element={<StaffManagement />} />
             <Route path="customers" element={<Customers />} />
             <Route path="tables" element={<Tables />} />

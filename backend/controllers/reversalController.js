@@ -1,10 +1,7 @@
 const bcrypt = require("bcryptjs");
 
 const db = require("../config/db");
-const {
-  recordMovements,
-  deductionsOf,
-} = require("../services/catalogueLines");
+const { restoreForOrder } = require("../services/ingredientStock");
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const PIN_RE = /^\d{5}$/;
@@ -297,15 +294,11 @@ exports.reverse = async (req, res) => {
       [order.id]
     );
 
-    // The sale is being unwound, so the stock those lines consumed goes back.
-    const consumed = await deductionsOf(client, order.id);
-
-    if (consumed.length) {
-      await recordMovements(client, consumed, {
-        userId: req.user.id,
-        orderId: order.id,
-        reason: "Return",
-      });
+    // Restore recipe/ingredient stock deducted at completion (idempotent).
+    const restored = await restoreForOrder(client, order.id, req.user.id);
+    if (restored?.error) {
+      await client.query("ROLLBACK");
+      return badRequest(res, restored.error);
     }
 
     await client.query("COMMIT");

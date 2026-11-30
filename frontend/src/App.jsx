@@ -30,6 +30,7 @@ const PAGE_TITLES = [
   ["/admin/menu", "Menu Management"],
   ["/admin/categories", "Categories"],
   ["/admin/inventory", "Inventory"],
+  ["/admin/recipes", "Recipes"],
   ["/admin/tables", "Tables"],
   ["/admin/customers", "Customers"],
   ["/admin/staff", "Staff"],

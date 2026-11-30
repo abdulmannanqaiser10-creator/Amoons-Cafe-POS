@@ -173,7 +173,35 @@ export const adminApi = {
     movements: (productId) =>
       api.get(`/admin/inventory/${productId}/movements`).then((r) => r.data),
   },
+  ingredients: {
+    dashboard: () => api.get("/admin/ingredients/dashboard").then((r) => r.data),
+    list: (params) => api.get("/admin/ingredients", { params }).then((r) => r.data),
+    create: (payload) => api.post("/admin/ingredients", payload).then((r) => r.data),
+    update: (id, payload) =>
+      api.put(`/admin/ingredients/${id}`, payload).then((r) => r.data),
+    remove: (id) => api.delete(`/admin/ingredients/${id}`).then((r) => r.data),
+    adjust: (id, payload) =>
+      api.post(`/admin/ingredients/${id}/adjust`, payload).then((r) => r.data),
+    movements: (id) =>
+      api.get(`/admin/ingredients/${id}/movements`).then((r) => r.data),
+    report: (params) =>
+      api.get("/admin/ingredients/report", { params }).then((r) => r.data),
+  },
+  suppliers: {
+    list: (params) => api.get("/admin/suppliers", { params }).then((r) => r.data),
+    create: (payload) => api.post("/admin/suppliers", payload).then((r) => r.data),
+    update: (id, payload) =>
+      api.put(`/admin/suppliers/${id}`, payload).then((r) => r.data),
+    remove: (id) => api.delete(`/admin/suppliers/${id}`).then((r) => r.data),
+  },
+  purchases: {
+    list: (params) => api.get("/admin/purchases", { params }).then((r) => r.data),
+    get: (id) => api.get(`/admin/purchases/${id}`).then((r) => r.data),
+    create: (payload) => api.post("/admin/purchases", payload).then((r) => r.data),
+    confirm: (id) => api.post(`/admin/purchases/${id}/confirm`).then((r) => r.data),
+  },
   recipes: {
+    dashboard: () => api.get("/admin/recipes/dashboard").then((r) => r.data),
     list: (params) => api.get("/admin/recipes", { params }).then((r) => r.data),
     get: (id) => api.get(`/admin/recipes/${id}`).then((r) => r.data),
     create: (payload) => api.post("/admin/recipes", payload).then((r) => r.data),

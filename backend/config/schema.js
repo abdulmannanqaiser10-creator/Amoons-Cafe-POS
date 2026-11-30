@@ -25,6 +25,11 @@ const REQUIRED_TABLES = [
   "loyalty_entries",
   "recipes",
   "recipe_ingredients",
+  "ingredients",
+  "ingredient_movements",
+  "suppliers",
+  "purchases",
+  "purchase_items",
 ];
 
 const STEPS = [
@@ -127,6 +132,7 @@ const STEPS = [
       ALTER TABLE orders DROP CONSTRAINT IF EXISTS orders_table_number_check;
       ALTER TABLE orders ADD CONSTRAINT orders_table_number_check
         CHECK (table_number IS NULL OR (table_number >= 1 AND table_number <= 99));
+      ALTER TABLE orders ADD COLUMN IF NOT EXISTS inventory_deducted_at TIMESTAMPTZ;
 
       CREATE TABLE IF NOT EXISTS order_items (
         id           SERIAL PRIMARY KEY,
@@ -329,21 +335,147 @@ const STEPS = [
         updated_at  TIMESTAMPTZ NOT NULL DEFAULT now()
       );
 
+      ALTER TABLE recipes ADD COLUMN IF NOT EXISTS instructions TEXT;
+      ALTER TABLE recipes ADD COLUMN IF NOT EXISTS is_active BOOLEAN NOT NULL DEFAULT true;
+
       CREATE TABLE IF NOT EXISTS recipe_ingredients (
         id                    SERIAL PRIMARY KEY,
         recipe_id             INTEGER NOT NULL REFERENCES recipes(id) ON DELETE CASCADE,
-        inventory_product_id  INTEGER NOT NULL REFERENCES products(id) ON DELETE RESTRICT,
+        inventory_product_id  INTEGER REFERENCES products(id) ON DELETE RESTRICT,
         quantity              NUMERIC(14,3) NOT NULL,
         unit                  VARCHAR(40) NOT NULL DEFAULT 'pcs',
         created_at            TIMESTAMPTZ NOT NULL DEFAULT now(),
 
-        CONSTRAINT recipe_ingredients_qty_check CHECK (quantity > 0),
-        CONSTRAINT recipe_ingredients_unique UNIQUE (recipe_id, inventory_product_id)
+        CONSTRAINT recipe_ingredients_qty_check CHECK (quantity > 0)
       );
+
+      ALTER TABLE recipe_ingredients ALTER COLUMN inventory_product_id DROP NOT NULL;
+      ALTER TABLE recipe_ingredients ADD COLUMN IF NOT EXISTS ingredient_id INTEGER;
 
       CREATE INDEX IF NOT EXISTS idx_recipe_ingredients_recipe
         ON recipe_ingredients (recipe_id);
       CREATE INDEX IF NOT EXISTS idx_recipes_product ON recipes (product_id);
+
+      CREATE TABLE IF NOT EXISTS ingredients (
+        id              SERIAL PRIMARY KEY,
+        name            VARCHAR(160) NOT NULL,
+        category        VARCHAR(80) NOT NULL DEFAULT 'General',
+        sku             VARCHAR(60),
+        unit            VARCHAR(20) NOT NULL DEFAULT 'g',
+        quantity        NUMERIC(14,3) NOT NULL DEFAULT 0,
+        min_stock       NUMERIC(14,3) NOT NULL DEFAULT 0,
+        purchase_price  NUMERIC(14,4) NOT NULL DEFAULT 0,
+        supplier_id     INTEGER,
+        expiry_date     DATE,
+        notes           TEXT,
+        is_active       BOOLEAN NOT NULL DEFAULT true,
+        created_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
+        updated_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
+
+        CONSTRAINT ingredients_qty_check CHECK (quantity >= 0),
+        CONSTRAINT ingredients_min_check CHECK (min_stock >= 0),
+        CONSTRAINT ingredients_price_check CHECK (purchase_price >= 0),
+        CONSTRAINT ingredients_unit_check
+          CHECK (lower(unit) IN ('kg','g','liter','l','ml','pcs','piece'))
+      );
+
+      CREATE UNIQUE INDEX IF NOT EXISTS uniq_ingredients_name ON ingredients (lower(name));
+      CREATE UNIQUE INDEX IF NOT EXISTS uniq_ingredients_sku
+        ON ingredients (lower(sku)) WHERE sku IS NOT NULL AND sku <> '';
+
+      CREATE TABLE IF NOT EXISTS ingredient_movements (
+        id             SERIAL PRIMARY KEY,
+        ingredient_id  INTEGER NOT NULL REFERENCES ingredients(id) ON DELETE CASCADE,
+        quantity       NUMERIC(14,3) NOT NULL,
+        reason         VARCHAR(24) NOT NULL,
+        note           TEXT,
+        reference      VARCHAR(80),
+        order_id       INTEGER REFERENCES orders(id) ON DELETE SET NULL,
+        purchase_id    INTEGER,
+        performed_by   INTEGER REFERENCES users(id) ON DELETE SET NULL,
+        created_at     TIMESTAMPTZ NOT NULL DEFAULT now(),
+
+        CONSTRAINT ingredient_movements_nonzero_check CHECK (quantity <> 0),
+        CONSTRAINT ingredient_movements_reason_check
+          CHECK (reason IN ('Opening','Purchase','Sale','Return','Waste','Adjustment','StockIn','StockOut'))
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_ingredient_movements_item
+        ON ingredient_movements (ingredient_id, created_at DESC);
+      CREATE INDEX IF NOT EXISTS idx_ingredient_movements_order
+        ON ingredient_movements (order_id)
+        WHERE order_id IS NOT NULL;
+
+      CREATE TABLE IF NOT EXISTS suppliers (
+        id           SERIAL PRIMARY KEY,
+        name         VARCHAR(160) NOT NULL,
+        contact_name VARCHAR(120),
+        phone        VARCHAR(40),
+        email        VARCHAR(160),
+        address      TEXT,
+        notes        TEXT,
+        is_active    BOOLEAN NOT NULL DEFAULT true,
+        created_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
+        updated_at   TIMESTAMPTZ NOT NULL DEFAULT now()
+      );
+
+      CREATE UNIQUE INDEX IF NOT EXISTS uniq_suppliers_name ON suppliers (lower(name));
+
+      ALTER TABLE ingredients
+        DROP CONSTRAINT IF EXISTS ingredients_supplier_id_fkey;
+      ALTER TABLE ingredients
+        ADD CONSTRAINT ingredients_supplier_id_fkey
+        FOREIGN KEY (supplier_id) REFERENCES suppliers(id) ON DELETE SET NULL;
+
+      ALTER TABLE recipe_ingredients
+        DROP CONSTRAINT IF EXISTS recipe_ingredients_ingredient_id_fkey;
+      ALTER TABLE recipe_ingredients
+        ADD CONSTRAINT recipe_ingredients_ingredient_id_fkey
+        FOREIGN KEY (ingredient_id) REFERENCES ingredients(id) ON DELETE RESTRICT;
+
+      CREATE UNIQUE INDEX IF NOT EXISTS uniq_recipe_ingredient
+        ON recipe_ingredients (recipe_id, ingredient_id)
+        WHERE ingredient_id IS NOT NULL;
+
+      CREATE TABLE IF NOT EXISTS purchases (
+        id              SERIAL PRIMARY KEY,
+        supplier_id     INTEGER REFERENCES suppliers(id) ON DELETE SET NULL,
+        invoice_number  VARCHAR(80),
+        purchase_date   DATE NOT NULL DEFAULT CURRENT_DATE,
+        status          VARCHAR(20) NOT NULL DEFAULT 'Draft',
+        notes           TEXT,
+        total_amount    NUMERIC(14,2) NOT NULL DEFAULT 0,
+        confirmed_at    TIMESTAMPTZ,
+        created_by      INTEGER REFERENCES users(id) ON DELETE SET NULL,
+        created_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
+        updated_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
+
+        CONSTRAINT purchases_status_check
+          CHECK (status IN ('Draft','Confirmed','Cancelled')),
+        CONSTRAINT purchases_total_check CHECK (total_amount >= 0)
+      );
+
+      CREATE TABLE IF NOT EXISTS purchase_items (
+        id              SERIAL PRIMARY KEY,
+        purchase_id     INTEGER NOT NULL REFERENCES purchases(id) ON DELETE CASCADE,
+        ingredient_id   INTEGER NOT NULL REFERENCES ingredients(id) ON DELETE RESTRICT,
+        quantity        NUMERIC(14,3) NOT NULL,
+        unit            VARCHAR(20) NOT NULL DEFAULT 'g',
+        unit_price      NUMERIC(14,4) NOT NULL DEFAULT 0,
+        line_total      NUMERIC(14,2) NOT NULL DEFAULT 0,
+
+        CONSTRAINT purchase_items_qty_check CHECK (quantity > 0),
+        CONSTRAINT purchase_items_price_check CHECK (unit_price >= 0)
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_purchases_date ON purchases (purchase_date DESC);
+      CREATE INDEX IF NOT EXISTS idx_purchase_items_purchase ON purchase_items (purchase_id);
+
+      ALTER TABLE ingredient_movements
+        DROP CONSTRAINT IF EXISTS ingredient_movements_purchase_id_fkey;
+      ALTER TABLE ingredient_movements
+        ADD CONSTRAINT ingredient_movements_purchase_id_fkey
+        FOREIGN KEY (purchase_id) REFERENCES purchases(id) ON DELETE SET NULL;
     `,
   },
   {

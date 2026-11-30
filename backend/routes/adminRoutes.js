@@ -3,6 +3,9 @@ const router = express.Router();
 
 const catalog = require("../controllers/catalogController");
 const inventory = require("../controllers/inventoryController");
+const ingredients = require("../controllers/ingredientController");
+const suppliers = require("../controllers/supplierController");
+const purchases = require("../controllers/purchaseController");
 const recipes = require("../controllers/recipeController");
 const staff = require("../controllers/staffController");
 const loyalty = require("../controllers/loyaltyController");
@@ -27,13 +30,36 @@ router.post("/products", catalog.createProduct);
 router.put("/products/:id", catalog.updateProduct);
 router.delete("/products/:id", catalog.deleteProduct);
 
-/* Inventory */
+/* Legacy product inventory (menu SKUs that track stock) */
 router.get("/inventory", inventory.list);
 router.get("/inventory/:productId/movements", inventory.movements);
 router.post("/inventory/:productId/adjust", inventory.adjust);
 router.put("/inventory/:productId", inventory.updateItem);
 
+/* Ingredient inventory */
+router.get("/ingredients/dashboard", ingredients.dashboard);
+router.get("/ingredients/report", ingredients.report);
+router.get("/ingredients", ingredients.list);
+router.post("/ingredients", ingredients.create);
+router.put("/ingredients/:id", ingredients.update);
+router.delete("/ingredients/:id", ingredients.remove);
+router.post("/ingredients/:id/adjust", ingredients.adjust);
+router.get("/ingredients/:id/movements", ingredients.movements);
+
+/* Suppliers */
+router.get("/suppliers", suppliers.list);
+router.post("/suppliers", suppliers.create);
+router.put("/suppliers/:id", suppliers.update);
+router.delete("/suppliers/:id", suppliers.remove);
+
+/* Purchases */
+router.get("/purchases", purchases.list);
+router.get("/purchases/:id", purchases.get);
+router.post("/purchases", purchases.create);
+router.post("/purchases/:id/confirm", purchases.confirm);
+
 /* Recipes */
+router.get("/recipes/dashboard", recipes.dashboard);
 router.get("/recipes", recipes.list);
 router.get("/recipes/:id", recipes.get);
 router.post("/recipes", recipes.create);

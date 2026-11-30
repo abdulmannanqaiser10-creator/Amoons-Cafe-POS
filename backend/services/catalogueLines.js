@@ -121,76 +121,16 @@ async function resolveLines(client, rawItems) {
     );
   }
 
-  const recipeRows = await client.query(
-    `SELECT r.product_id AS "productId",
-            ri.inventory_product_id AS "inventoryProductId",
-            ri.quantity::float AS quantity,
-            p.name AS name,
-            p.track_stock AS "trackStock"
-       FROM recipes r
-       JOIN recipe_ingredients ri ON ri.recipe_id = r.id
-       JOIN products p ON p.id = ri.inventory_product_id
-      WHERE r.product_id = ANY($1::int[])`,
-    [[...productQuantities.keys()]]
-  );
-
-  const recipeProductIds = new Set(
-    recipeRows.rows.map((row) => Number(row.productId))
-  );
-  const ingredientIds = [
-    ...new Set(recipeRows.rows.map((row) => Number(row.inventoryProductId))),
-  ];
-
-  if (ingredientIds.length) {
-    const ingredientStock = await client.query(
-      `SELECT product_id, quantity::float AS quantity
-         FROM inventory_items
-        WHERE product_id = ANY($1::int[])
-        FOR UPDATE`,
-      [ingredientIds]
-    );
-    for (const row of ingredientStock.rows) {
-      stock.set(Number(row.product_id), Number(row.quantity));
-    }
-  }
-
-  const deductions = [];
-  const pushDeduction = (productId, quantity, name) => {
-    const already = deductions.find((d) => d.productId === productId);
-    const wanted = quantity + (already ? already.quantity : 0);
-    const have = stock.get(productId) ?? 0;
-    if (wanted > have) {
-      return NOT_ENOUGH(name, wanted, have);
-    }
-    if (already) already.quantity = wanted;
-    else deductions.push({ productId, quantity, name });
-    return null;
-  };
-
-  for (const row of recipeRows.rows) {
-    const portions = productQuantities.get(Number(row.productId)) || 0;
-    const needed =
-      Math.round(portions * Number(row.quantity) * 1000) / 1000;
-    const err = pushDeduction(
-      Number(row.inventoryProductId),
-      needed,
-      row.name
-    );
-    if (err) return { error: err };
-  }
-
-  for (const [productId, quantity] of productQuantities.entries()) {
-    if (recipeProductIds.has(productId)) continue;
-    const product = products.get(productId);
-    if (!product?.trackStock) continue;
-    const err = pushDeduction(productId, quantity, product.name);
-    if (err) return { error: err };
-  }
+  // Ingredient / finished-goods stock is deducted once on order COMPLETE
+  // (see ingredientStock.deductForCompletedOrder). Create/update only prices lines.
+  void stock;
+  void productQuantities;
+  void NOT_ENOUGH;
 
   const subtotal =
     Math.round(items.reduce((sum, item) => sum + item.lineTotal, 0) * 100) / 100;
 
-  return { items, subtotal, deductions };
+  return { items, subtotal, deductions: [] };
 }
 
 /**

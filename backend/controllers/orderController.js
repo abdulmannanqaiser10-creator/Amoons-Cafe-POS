@@ -7,6 +7,10 @@ const {
   recordMovements,
   deductionsOf,
 } = require("../services/catalogueLines");
+const {
+  deductForCompletedOrder,
+  restoreForOrder,
+} = require("../services/ingredientStock");
 
 const CHANNELS = ["Dine-In", "Takeaway", "Delivery", "Foodpanda", "Web"];
 const STATUSES = [
@@ -269,6 +273,7 @@ function mapOrder(row) {
     srbResCode: row.srb_res_code || "",
     srbError: row.srb_error || "",
     srbSubmittedAt: row.srb_submitted_at || null,
+    inventoryDeductedAt: row.inventory_deducted_at || null,
     items,
     itemCount: items.reduce((sum, item) => sum + item.quantity, 0),
     balanceDue: Math.max(0, toNumber(row.total) - toNumber(row.amount_paid)),
@@ -389,19 +394,12 @@ async function insertLines(client, orderId, items) {
 }
 
 /**
- * Gives back the stock a live order had taken out. Only called on the first
- * transition into a closed status, so a unit is never returned twice.
+ * Restores ingredient / finished-goods stock deducted at completion.
+ * Idempotent via orders.inventory_deducted_at.
  */
 async function restoreStock(client, orderId, userId) {
-  const lines = await deductionsOf(client, orderId);
-
-  if (!lines.length) return;
-
-  await recordMovements(client, lines, {
-    userId,
-    orderId,
-    reason: "Return",
-  });
+  const result = await restoreForOrder(client, orderId, userId);
+  if (result?.error) throw new Error(result.error);
 }
 
 async function fetchOrder(id, queryable = db) {
@@ -743,14 +741,8 @@ exports.create = async (req, res) => {
 
       orderId = orderResult.rows[0].id;
       await insertLines(client, orderId, items);
-
-      if (deductions.length) {
-        await recordMovements(client, deductions, {
-          userId: req.user?.id ?? null,
-          orderId,
-          reason: "Sale",
-        });
-      }
+      // Recipe / stock deduction happens once on COMPLETE — not on create.
+      void deductions;
 
       await client.query("COMMIT");
     } catch (error) {
@@ -879,16 +871,14 @@ exports.update = async (req, res) => {
       let deductions = [];
 
       if (changingItems) {
-        // The units the old lines took out go back before the new lines are
-        // checked, otherwise editing a quantity down loses stock for good.
-        const returned = await deductionsOf(client, existing.id);
-
-        if (returned.length) {
-          await recordMovements(client, returned, {
-            userId: req.user?.id ?? null,
-            orderId: existing.id,
-            reason: "Return",
-          });
+        // Stock is deducted only after completion. Editing a pending order
+        // must not create or reverse inventory movements.
+        if (existing.inventoryDeductedAt || existing.status === "Completed") {
+          await client.query("ROLLBACK");
+          return badRequest(
+            res,
+            "Completed orders with inventory deductions cannot have their items changed. Reverse the order instead."
+          );
         }
 
         const resolved = await resolveLines(client, body.items);
@@ -901,7 +891,6 @@ exports.update = async (req, res) => {
         items = resolved.items;
         subtotal = resolved.subtotal;
         deductions = resolved.deductions;
-
       }
 
       const amountPaid =
@@ -979,14 +968,7 @@ exports.update = async (req, res) => {
           existing.id,
         ]);
         await insertLines(client, existing.id, items);
-
-        if (deductions.length) {
-          await recordMovements(client, deductions, {
-            userId: req.user?.id ?? null,
-            orderId: existing.id,
-            reason: "Sale",
-          });
-        }
+        void deductions;
       }
 
       await client.query("COMMIT");
@@ -1051,6 +1033,16 @@ exports.updateStatus = async (req, res) => {
       }
 
       if (status === "Completed") {
+        const stockResult = await deductForCompletedOrder(
+          client,
+          existing.id,
+          req.user?.id ?? null
+        );
+        if (stockResult?.error) {
+          await client.query("ROLLBACK");
+          return badRequest(res, stockResult.error);
+        }
+
         const fullyPaid =
           existing.paymentStatus === "Paid" ||
           Number(existing.amountPaid) >= Number(existing.total);
@@ -1159,6 +1151,16 @@ exports.complete = async (req, res) => {
           await client.query("ROLLBACK");
           return badRequest(res, redeemed.error);
         }
+      }
+
+      const stockResult = await deductForCompletedOrder(
+        client,
+        existing.id,
+        req.user?.id ?? null
+      );
+      if (stockResult?.error) {
+        await client.query("ROLLBACK");
+        return badRequest(res, stockResult.error);
       }
 
       await awardLoyaltyForOrder(

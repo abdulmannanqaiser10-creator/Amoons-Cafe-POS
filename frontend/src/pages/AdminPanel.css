@@ -3329,7 +3329,7 @@
   line-height: 1.35;
 }
 
-.ad-recipe-block .ad-toolbar {
+.ad-toolbar {
   display: flex;
   flex-wrap: wrap;
   gap: 10px;
@@ -3337,7 +3337,11 @@
   align-items: center;
 }
 
-.ad-recipe-block .ad-search {
+.ad-inv-tabs {
+  gap: 8px;
+}
+
+.ad-search {
   display: inline-flex;
   align-items: center;
   gap: 8px;
@@ -3349,12 +3353,49 @@
   min-height: 42px;
 }
 
-.ad-recipe-block .ad-search input {
+.ad-search input {
   border: 0;
   outline: none;
   width: 100%;
   font: inherit;
   background: transparent;
+}
+
+.ad-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin: 8px 0 12px;
+  font-size: 0.92rem;
+}
+
+.ad-row-actions {
+  display: inline-flex;
+  gap: 4px;
+  justify-content: flex-end;
+  white-space: nowrap;
+}
+
+.ad-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--ad-ink, #3a2430);
+  cursor: pointer;
+}
+
+.ad-icon-btn:hover {
+  background: rgba(74, 0, 29, 0.08);
+}
+
+.ad-icon-btn svg {
+  width: 16px;
+  height: 16px;
 }
 
 @media (max-width: 900px) {
