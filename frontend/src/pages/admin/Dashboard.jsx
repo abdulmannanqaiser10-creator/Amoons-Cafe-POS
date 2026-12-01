@@ -36,7 +36,7 @@ import {
 } from "../../components/Icons";
 
 const DAY_MS = 86400000;
-const CHART_COLORS = ["#7a1238", "#5b9fc4", "#8b1844", "#9ec9e0", "#4a001d", "#2f6f92", "#c47a94", "#7eb8d8"];
+const CHART_COLORS = ["#800f3f", "#5b91b5", "#590025", "#eaf4fa", "#3994c5", "#f7eaf0", "#81747d", "#198754"];
 
 const PRESETS = [
   { key: "week", label: "Last 7 Days", days: 6 },

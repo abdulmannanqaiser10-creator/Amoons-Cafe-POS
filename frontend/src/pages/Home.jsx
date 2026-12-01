@@ -1283,8 +1283,8 @@ function Home() {
           preserveAspectRatio="none"
           aria-hidden="true"
         >
-          <path d="M0 0h700C625 50 565 102 466 102H0V0Z" fill="#4a001d" />
-          <path d="M0 0h670C600 47 548 89 454 95H0V0Z" fill="#76002d" opacity=".8" />
+          <path d="M0 0h700C625 50 565 102 466 102H0V0Z" fill="#590025" />
+          <path d="M0 0h670C600 47 548 89 454 95H0V0Z" fill="#800f3f" opacity=".88" />
         </svg>
 
         <div className="dash-brand">

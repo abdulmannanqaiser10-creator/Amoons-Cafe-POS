@@ -6,23 +6,23 @@
 .ad {
   --ad-sidebar-w: 268px;
   --ad-sidebar-collapsed: 84px;
-  --ad-ink: #2a1a22;
-  --ad-muted: #7a6670;
-  --ad-line: #e8e2dd;
-  --ad-soft: #f3eeea;
+  --ad-ink: #29232a;
+  --ad-muted: #81747d;
+  --ad-line: #eadfe4;
+  --ad-soft: #f7eaf0;
   --ad-panel: #ffffff;
-  --ad-offwhite: #faf8f6;
-  --ad-bg: #faf8f6;
-  --ad-brand: #7a1238;
-  --ad-brand-deep: #4a001d;
-  --ad-magenta: #8b1844;
-  --ad-magenta-soft: #f6e8ee;
-  --ad-sky: #e8f3fa;
-  --ad-sky-deep: #5b9fc4;
-  --ad-sky-ink: #2f6f92;
-  --ad-success: #1f7a4d;
-  --ad-warning: #b7791f;
-  --ad-danger: #c2344d;
+  --ad-offwhite: #faf9f7;
+  --ad-bg: #faf9f7;
+  --ad-brand: #800f3f;
+  --ad-brand-deep: #590025;
+  --ad-magenta: #800f3f;
+  --ad-magenta-soft: #f7eaf0;
+  --ad-sky: #eaf4fa;
+  --ad-sky-deep: #5b91b5;
+  --ad-sky-ink: #3994c5;
+  --ad-success: #198754;
+  --ad-warning: #f2b544;
+  --ad-danger: #dc3545;
   --ad-shadow: 0 1px 2px rgba(42, 26, 34, 0.04), 0 14px 28px -18px rgba(74, 0, 29, 0.22);
   --ad-radius: 14px;
   --ad-radius-sm: 10px;
@@ -74,7 +74,7 @@
   width: var(--ad-sidebar-w);
   padding: 16px 12px 14px;
   color: #fff;
-  background: linear-gradient(180deg, #561028 0%, #4a001d 55%, #3d0018 100%);
+  background: linear-gradient(180deg, #800f3f 0%, #590025 62%, #4a001d 100%);
   border-right: 1px solid rgba(255, 255, 255, 0.06);
   overflow: hidden;
   transition: width 200ms ease;
@@ -1184,16 +1184,6 @@
 }
 
 .ad-nav-group-label {
-  margin: 0 0 4px;
-  padding: 0 12px;
-  color: rgba(255, 255, 255, 0.42);
-  font-size: 0.68rem;
-  font-weight: 700;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-}
-
-.ad--collapsed .ad-nav-group-label {
   display: none;
 }
 

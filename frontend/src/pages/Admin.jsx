@@ -37,59 +37,39 @@ import {
 } from "../components/Icons";
 import "./AdminPanel.css";
 
-const NAV_GROUPS = [
-  {
-    label: "Overview",
-    items: [
-      { to: "/admin", end: true, label: "Dashboard", Glyph: ChartIcon },
-      { to: "/admin/orders", label: "Orders", Glyph: ClipboardIcon },
-      { to: "/admin/reports", label: "Reports", Glyph: TrendingIcon },
-    ],
-  },
-  {
-    label: "Catalogue",
-    items: [
-      { to: "/admin/menu", label: "Menu Items", Glyph: CutleryIcon },
-      { to: "/admin/categories", label: "Categories", Glyph: FlagIcon },
-      { to: "/admin/recipes", label: "Recipes", Glyph: CutleryIcon },
-    ],
-  },
-  {
-    label: "Inventory",
-    items: [{ to: "/admin/inventory", label: "Inventory", Glyph: BagIcon }],
-  },
-  {
-    label: "Operations",
-    items: [
-      { to: "/admin/tables", label: "Tables", Glyph: MapPinIcon },
-      { to: "/admin/customers", label: "Customers", Glyph: UserIcon },
-      { to: "/admin/rewards", label: "Rewards", Glyph: WalletIcon },
-      { to: "/admin/staff", label: "Staff", Glyph: UserIcon },
-    ],
-  },
-  {
-    label: "System",
-    items: [
-      { to: "/admin/settings", label: "Settings", Glyph: GearIcon },
-      { to: "/admin/integrations", label: "Integrations", Glyph: UsbIcon },
-    ],
-  },
+const NAV_ITEMS = [
+  { to: "/admin", end: true, label: "Dashboard", Glyph: ChartIcon },
+  { to: "/admin/orders", label: "Orders", Glyph: ClipboardIcon },
+  { to: "/admin/reports", label: "Reports", Glyph: TrendingIcon },
+  { to: "/admin/menu", label: "Menu Items", Glyph: CutleryIcon },
+  { to: "/admin/categories", label: "Categories", Glyph: FlagIcon },
+  { to: "/admin/recipes", label: "Recipes", Glyph: CutleryIcon },
+  { to: "/admin/inventory", label: "Inventory", Glyph: BagIcon },
+  { to: "/admin/inventory?tab=suppliers", label: "Suppliers", Glyph: UserIcon },
+  { to: "/admin/inventory?tab=purchases", label: "Purchases", Glyph: WalletIcon },
+  { to: "/admin/inventory?tab=alerts", label: "Stock Alerts", Glyph: BellIcon },
+  { to: "/admin/tables", label: "Tables", Glyph: MapPinIcon },
+  { to: "/admin/customers", label: "Customers", Glyph: UserIcon },
+  { to: "/admin/rewards", label: "Rewards", Glyph: WalletIcon },
+  { to: "/admin/staff", label: "Staff", Glyph: UserIcon },
+  { to: "/admin/settings", label: "Settings", Glyph: GearIcon },
+  { to: "/admin/integrations", label: "Integrations", Glyph: UsbIcon },
 ];
 
 const PAGE_META = [
-  { match: /^\/admin\/?$/, title: "Dashboard", crumb: "Overview" },
-  { match: /^\/admin\/orders/, title: "Orders", crumb: "Overview" },
-  { match: /^\/admin\/reports/, title: "Reports", crumb: "Overview" },
-  { match: /^\/admin\/menu/, title: "Menu Items", crumb: "Catalogue" },
-  { match: /^\/admin\/categories/, title: "Categories", crumb: "Catalogue" },
-  { match: /^\/admin\/recipes/, title: "Recipe Management", crumb: "Catalogue" },
-  { match: /^\/admin\/inventory/, title: "Inventory Management", crumb: "Inventory" },
-  { match: /^\/admin\/tables/, title: "Tables", crumb: "Operations" },
-  { match: /^\/admin\/customers/, title: "Customers", crumb: "Operations" },
-  { match: /^\/admin\/rewards/, title: "Rewards", crumb: "Operations" },
-  { match: /^\/admin\/staff/, title: "Staff", crumb: "Operations" },
-  { match: /^\/admin\/settings/, title: "Settings", crumb: "System" },
-  { match: /^\/admin\/integrations/, title: "Integrations", crumb: "System" },
+  { match: /^\/admin\/?$/, title: "Dashboard", crumb: "Admin" },
+  { match: /^\/admin\/orders/, title: "Orders", crumb: "Admin" },
+  { match: /^\/admin\/reports/, title: "Reports", crumb: "Admin" },
+  { match: /^\/admin\/menu/, title: "Menu Items", crumb: "Admin" },
+  { match: /^\/admin\/categories/, title: "Categories", crumb: "Admin" },
+  { match: /^\/admin\/recipes/, title: "Recipes", crumb: "Admin" },
+  { match: /^\/admin\/inventory/, title: "Inventory", crumb: "Admin" },
+  { match: /^\/admin\/tables/, title: "Tables", crumb: "Admin" },
+  { match: /^\/admin\/customers/, title: "Customers", crumb: "Admin" },
+  { match: /^\/admin\/rewards/, title: "Rewards", crumb: "Admin" },
+  { match: /^\/admin\/staff/, title: "Staff", crumb: "Admin" },
+  { match: /^\/admin\/settings/, title: "Settings", crumb: "Admin" },
+  { match: /^\/admin\/integrations/, title: "Integrations", crumb: "Admin" },
 ];
 
 function resolvePageMeta(pathname) {
@@ -308,24 +288,26 @@ function Admin() {
         </div>
 
         <nav className="ad-nav" aria-label="Admin sections">
-          {NAV_GROUPS.map((group) => (
-            <div className="ad-nav-group" key={group.label}>
-              <p className="ad-nav-group-label">{group.label}</p>
-              {group.items.map(({ to, label, end, Glyph }) => (
-                <NavLink
-                  key={to}
-                  to={to}
-                  end={end}
-                  title={label}
-                  className={({ isActive }) => `ad-nav-link${isActive ? " ad-nav-link--on" : ""}`}
-                >
-                  <span className="ad-nav-icon">
-                    <Glyph />
-                  </span>
-                  <span className="ad-nav-label">{label}</span>
-                </NavLink>
-              ))}
-            </div>
+          {NAV_ITEMS.map(({ to, label, end, Glyph }) => (
+            <NavLink
+              key={to}
+              to={to}
+              end={end}
+              title={label}
+              className={({ isActive }) => {
+                const path = location.pathname + location.search;
+                const active =
+                  to.includes("?")
+                    ? path === to || (to.includes("tab=") && location.pathname === "/admin/inventory" && location.search === `?${to.split("?")[1]}`)
+                    : isActive && !location.search.includes("tab=");
+                return `ad-nav-link${active ? " ad-nav-link--on" : ""}`;
+              }}
+            >
+              <span className="ad-nav-icon">
+                <Glyph />
+              </span>
+              <span className="ad-nav-label">{label}</span>
+            </NavLink>
           ))}
         </nav>
 

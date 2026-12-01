@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { useSearchParams } from "react-router-dom";
 
 import useResource from "../../components/admin/useResource";
 import { adminApi } from "../../api/client";
@@ -49,7 +50,10 @@ const emptyIngredient = () => ({
 });
 
 function InventoryManagement({ onChanged }) {
-  const [tab, setTab] = useState("dashboard");
+  const [searchParams, setSearchParams] = useSearchParams();
+  const tabParam = searchParams.get("tab");
+  const initialTab = TABS.some((entry) => entry.key === tabParam) ? tabParam : "dashboard";
+  const [tab, setTab] = useState(initialTab);
   const [searchDraft, setSearchDraft] = useState("");
   const [query, setQuery] = useState("");
   const [level, setLevel] = useState("");
@@ -89,9 +93,23 @@ function InventoryManagement({ onChanged }) {
   const [notice, setNotice] = useState("");
 
   useEffect(() => {
+    const next = TABS.some((entry) => entry.key === tabParam) ? tabParam : "dashboard";
+    setTab(next);
+  }, [tabParam]);
+
+  useEffect(() => {
     const timer = setTimeout(() => setQuery(searchDraft.trim()), 300);
     return () => clearTimeout(timer);
   }, [searchDraft]);
+
+  const selectTab = (key) => {
+    setTab(key);
+    if (key === "dashboard") {
+      setSearchParams({}, { replace: true });
+    } else {
+      setSearchParams({ tab: key }, { replace: true });
+    }
+  };
 
   const load = useCallback(async () => {
     const [dashboard, ingredients, suppliers, purchases, report] = await Promise.all([
@@ -384,7 +402,7 @@ function InventoryManagement({ onChanged }) {
             role="tab"
             className={`ad-segment-btn${tab === entry.key ? " ad-segment-btn--on" : ""}`}
             aria-selected={tab === entry.key}
-            onClick={() => setTab(entry.key)}
+            onClick={() => selectTab(entry.key)}
           >
             {entry.label}
           </button>
