@@ -1,31 +1,37 @@
 /* Amoon's Cafe Admin — premium cafe ERP shell
    Palette: Off-white · Burgundy · Light blue */
 
-@import url("https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap");
+@import url("https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Playfair+Display:wght@500;600;700&display=swap");
 
 .ad {
   --ad-sidebar-w: 268px;
   --ad-sidebar-collapsed: 84px;
-  --ad-ink: #29232a;
-  --ad-muted: #81747d;
-  --ad-line: #eadfe4;
-  --ad-soft: #f7eaf0;
+  --ad-ink: #2b2b2b;
+  --ad-muted: #6b6b6b;
+  --ad-line: #e8e2da;
+  --ad-soft: #f6e8ee;
   --ad-panel: #ffffff;
-  --ad-offwhite: #faf9f7;
-  --ad-bg: #faf9f7;
-  --ad-brand: #800f3f;
-  --ad-brand-deep: #590025;
-  --ad-magenta: #800f3f;
-  --ad-magenta-soft: #f7eaf0;
-  --ad-sky: #eaf4fa;
-  --ad-sky-deep: #5b91b5;
-  --ad-sky-ink: #3994c5;
-  --ad-success: #198754;
-  --ad-warning: #f2b544;
-  --ad-danger: #dc3545;
-  --ad-shadow: 0 1px 2px rgba(42, 26, 34, 0.04), 0 14px 28px -18px rgba(74, 0, 29, 0.22);
+  --ad-offwhite: #faf7f2;
+  --ad-bg: #faf7f2;
+  --ad-brand: #6d1a36;
+  --ad-brand-deep: #4a0f24;
+  --ad-brand-lift: #8e2a4c;
+  --ad-magenta: #6d1a36;
+  --ad-magenta-soft: #f6e8ee;
+  --ad-sky: #e3f2fc;
+  --ad-sky-mid: #a9d6f5;
+  --ad-sky-deep: #5ba8db;
+  --ad-sky-ink: #5ba8db;
+  --ad-success: #1f7a4d;
+  --ad-warning: #c9922a;
+  --ad-danger: #c0392b;
+  --ad-gold: #c9a227;
+  --ad-teal: #2a9d8f;
+  --ad-rose: #d4848c;
+  --ad-shadow: 0 1px 2px rgba(42, 26, 34, 0.04), 0 14px 28px -18px rgba(74, 15, 36, 0.22);
   --ad-radius: 14px;
   --ad-radius-sm: 10px;
+  --ad-font-display: "Playfair Display", Georgia, "Times New Roman", serif;
   position: relative;
   display: flex;
   min-height: 100vh;
@@ -74,7 +80,7 @@
   width: var(--ad-sidebar-w);
   padding: 16px 12px 14px;
   color: #fff;
-  background: linear-gradient(180deg, #800f3f 0%, #590025 62%, #4a001d 100%);
+  background: linear-gradient(180deg, #8e2a4c 0%, #6d1a36 48%, #4a0f24 100%);
   border-right: 1px solid rgba(255, 255, 255, 0.06);
   overflow: hidden;
   transition: width 200ms ease;
@@ -124,15 +130,20 @@
   justify-content: center;
 }
 
+.ad-rail-brand--text-only {
+  padding-left: 2px;
+}
+
 .ad-rail-brand strong,
 .ad-rail-est {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   color: #fff;
-  font-size: 1.0625rem;
-  font-weight: 900;
-  letter-spacing: 0.06em;
+  font-family: "Segoe UI", "Helvetica Neue", Arial, sans-serif;
+  font-size: 1.05rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
   line-height: 1.25;
   text-transform: uppercase;
 }
@@ -240,9 +251,9 @@
 }
 
 .ad-nav-link--on {
-  background: rgba(255, 255, 255, 0.14);
+  background: rgba(169, 214, 245, 0.22);
   color: #fff;
-  box-shadow: inset 3px 0 0 #9ec9e0;
+  box-shadow: inset 3px 0 0 #a9d6f5;
 }
 
 .ad-nav-icon {
@@ -629,6 +640,47 @@
   filter: brightness(1.05);
 }
 
+.woa-btn--danger {
+  background: #fff;
+  color: #b42318;
+  border-color: #f3b4ae;
+}
+
+.woa-btn--danger:hover:not(:disabled) {
+  background: #fff5f4;
+}
+
+.woa-audio-chip,
+.pwo-audio-chip {
+  position: fixed;
+  right: 18px;
+  bottom: 18px;
+  z-index: 80;
+  border: 1px solid #f0d2c8;
+  background: #fffdfb;
+  color: #7a1f2b;
+  border-radius: 999px;
+  padding: 10px 16px;
+  font-size: 0.875rem;
+  font-weight: 650;
+  box-shadow: 0 10px 28px rgba(28, 25, 23, 0.12);
+  cursor: pointer;
+}
+
+.woa-audio-banner {
+  display: block;
+  width: 100%;
+  border: 0;
+  border-bottom: 1px solid #f0d2c8;
+  background: #fff7f2;
+  color: #7a1f2b;
+  padding: 10px 16px;
+  font-size: 0.875rem;
+  font-weight: 650;
+  cursor: pointer;
+  text-align: left;
+}
+
 @media (max-width: 640px) {
   .woa-meta {
     grid-template-columns: 1fr;
@@ -903,15 +955,20 @@
   padding-right: 2px;
 }
 
-.ad-top-profile-copy strong {
-  font-size: 1.125rem;
-  font-weight: 700;
+.ad-top-profile-copy strong,
+.ad-top-profile-name {
+  font-size: 0.9375rem;
+  font-weight: 650;
+  letter-spacing: 0.01em;
+  color: var(--ad-ink, #1c1917);
 }
 
-.ad-top-profile-copy small {
+.ad-top-profile-copy small,
+.ad-top-profile-role {
   color: var(--ad-muted);
-  font-size: 1.0625rem;
-  font-weight: 550;
+  font-size: 0.75rem;
+  font-weight: 500;
+  letter-spacing: 0.02em;
 }
 
 .ad-content {

@@ -10,7 +10,32 @@ import {
   AdFormModal,
   AdField,
 } from "../../components/admin/AdminUi";
-import { PlusIcon, EditIcon, TrashIcon, SearchIcon } from "../../components/Icons";
+import OmModal from "../../components/orders/OmModal";
+import ConfirmDialog from "../../components/orders/ConfirmDialog";
+import {
+  PlusIcon,
+  EditIcon,
+  TrashIcon,
+  SearchIcon,
+  EyeIcon,
+  CutleryIcon,
+  AlertIcon,
+  BagIcon,
+} from "../../components/Icons";
+import "./CafeInventory.css";
+
+const PAGE_SIZE = 5;
+
+function recipeThumb(name = "") {
+  const key = String(name).toLowerCase();
+  if (key.includes("cappuccino")) return "/products/hot-cappuccino.png";
+  if (key.includes("latte")) return "/products/hot-coffee.png";
+  if (key.includes("frappe") || key.includes("chocolate")) return "/products/chocolate-frappe.png";
+  if (key.includes("burger")) return "/products/cold-coffee.png";
+  if (key.includes("cookie")) return "/products/chocolate-frappe.png";
+  if (key.includes("tea")) return "/products/hot-tea.png";
+  return "/products/hot-coffee.png";
+}
 
 const emptyIngredient = () => ({
   ingredientId: "",
@@ -21,7 +46,10 @@ const emptyIngredient = () => ({
 function RecipeManagement({ onChanged }) {
   const [searchDraft, setSearchDraft] = useState("");
   const [query, setQuery] = useState("");
+  const [statusFilter, setStatusFilter] = useState("all");
+  const [page, setPage] = useState(1);
   const [editing, setEditing] = useState(null);
+  const [viewing, setViewing] = useState(null);
   const [formOpen, setFormOpen] = useState(false);
   const [form, setForm] = useState({
     productId: "",
@@ -187,184 +215,318 @@ function RecipeManagement({ onChanged }) {
     }
   };
 
-  const summary = dashboard?.summary || {
-    totalRecipes: recipes.length,
-    activeRecipes: recipes.filter((r) => r.isActive !== false).length,
-    ingredientsUsed: 0,
+  const filteredRecipes = useMemo(() => {
+    return recipes.filter((recipe) => {
+      if (statusFilter === "active" && recipe.isActive === false) return false;
+      if (statusFilter === "inactive" && recipe.isActive !== false) return false;
+      return true;
+    });
+  }, [recipes, statusFilter]);
+
+  useEffect(() => {
+    setPage(1);
+  }, [query, statusFilter]);
+
+  const totalPages = Math.max(1, Math.ceil(filteredRecipes.length / PAGE_SIZE));
+  const pageSafe = Math.min(page, totalPages);
+  const pagedRecipes = filteredRecipes.slice(
+    (pageSafe - 1) * PAGE_SIZE,
+    pageSafe * PAGE_SIZE
+  );
+
+  const activeCount = recipes.filter((row) => row.isActive !== false).length;
+  const inactiveCount = recipes.length - activeCount;
+  const totalRecipeCost = recipes.reduce(
+    (sum, row) => sum + (Number(row.estimatedCost) || 0),
+    0
+  );
+
+  const selectedProduct = useMemo(() => {
+    return (menuProducts || []).find((row) => String(row.id) === String(form.productId));
+  }, [menuProducts, form.productId]);
+
+  const sellingPrice = Number(selectedProduct?.price ?? editing?.productPrice) || 0;
+  const profitAmount = sellingPrice - estimatedCost;
+  const profitMargin =
+    sellingPrice > 0 ? Math.round((profitAmount / sellingPrice) * 10000) / 100 : 0;
+  const marginTone =
+    profitMargin >= 40 ? "good" : profitMargin >= 20 ? "warn" : "bad";
+
+  const marginClass = (percent) => {
+    const value = Number(percent) || 0;
+    if (value >= 40) return "crd-margin crd-margin--good";
+    if (value >= 20) return "crd-margin crd-margin--warn";
+    return "crd-margin crd-margin--bad";
   };
-
-  const avgCost = useMemo(() => {
-    if (!recipes.length) return 0;
-    const total = recipes.reduce((sum, row) => sum + (Number(row.estimatedCost) || 0), 0);
-    return total / recipes.length;
-  }, [recipes]);
-
-  const recentRecipes = useMemo(() => {
-    return [...recipes]
-      .sort((a, b) => String(b.updatedAt || "").localeCompare(String(a.updatedAt || "")))
-      .slice(0, 3);
-  }, [recipes]);
 
   return (
     <div className="ad-page ad-page--recipes">
       <div className="ad-page-intro">
         <p className="ad-page-intro-copy">
-          Link menu items to ingredients. Completed orders deduct stock once automatically.
+          Create recipes linked to inventory. Completed POS sales deduct ingredients once.
         </p>
         <AdRefresh onClick={reload} busy={status === "loading"} />
       </div>
 
-      <section className="ad-stat-grid" aria-label="Recipe summary">
-        <article className="ad-stat ad-stat--brand">
-          <span className="ad-stat-icon" aria-hidden="true"><PlusIcon /></span>
+      <header className="cid-hero">
+        <div className="cid-hero-copy">
+          <p className="cid-kicker">Amoon&apos;s Cafe</p>
+          <h1>Recipes Management</h1>
+          <p className="cid-sub">Create • Manage • Optimize</p>
+        </div>
+        <div className="cid-hero-art" aria-hidden="true">
+          <img src="/assets/inventory-hero-coffee.jpg" alt="" />
+        </div>
+      </header>
+
+      <section className="cid-summary" aria-label="Recipe summary">
+        <article className="cid-summary-card cid-summary-card--cream">
+          <span className="cid-summary-icon"><CutleryIcon /></span>
           <div>
-            <span className="ad-stat-label">Total recipes</span>
-            <strong className="ad-stat-value">{summary.totalRecipes}</strong>
+            <strong>{recipes.length}</strong>
+            <span>Total Recipes</span>
+            <small>{dashboard?.summary?.totalRecipes ?? recipes.length} in catalog</small>
           </div>
         </article>
-        <article className="ad-stat ad-stat--sky">
-          <span className="ad-stat-icon" aria-hidden="true"><EditIcon /></span>
+        <article className="cid-summary-card cid-summary-card--peach">
+          <span className="cid-summary-icon"><BagIcon /></span>
           <div>
-            <span className="ad-stat-label">Active recipes</span>
-            <strong className="ad-stat-value">{summary.activeRecipes}</strong>
+            <strong>{activeCount}</strong>
+            <span>Active Recipes</span>
+            <small>
+              {recipes.length
+                ? `${Math.round((activeCount / recipes.length) * 100)}% active`
+                : "0% active"}
+            </small>
           </div>
         </article>
-        <article className="ad-stat ad-stat--sky">
-          <span className="ad-stat-icon" aria-hidden="true"><SearchIcon /></span>
+        <article className="cid-summary-card cid-summary-card--sky">
+          <span className="cid-summary-icon"><AlertIcon /></span>
           <div>
-            <span className="ad-stat-label">Ingredients used</span>
-            <strong className="ad-stat-value">{summary.ingredientsUsed}</strong>
+            <strong>{inactiveCount}</strong>
+            <span>Inactive Recipes</span>
+            <small>
+              {recipes.length
+                ? `${Math.round((inactiveCount / recipes.length) * 100)}% inactive`
+                : "0% inactive"}
+            </small>
           </div>
         </article>
-        <article className="ad-stat ad-stat--brand">
-          <span className="ad-stat-icon" aria-hidden="true"><PlusIcon /></span>
+        <article className="cid-summary-card cid-summary-card--cream">
+          <span className="cid-summary-icon"><PlusIcon /></span>
           <div>
-            <span className="ad-stat-label">Avg recipe cost</span>
-            <strong className="ad-stat-value">{formatMoney(avgCost)}</strong>
+            <strong>{formatMoney(totalRecipeCost)}</strong>
+            <span>Total Recipe Cost</span>
+            <small>Sum of ingredient costs</small>
           </div>
         </article>
       </section>
 
-      {recentRecipes.length > 0 ? (
-        <AdPanel title="Recently updated" sub="Latest recipe changes">
-          <div className="ad-recipe-cards">
-            {recentRecipes.map((recipe) => (
-              <article key={`recent-${recipe.id}`} className="ad-recipe-card">
-                <div className="ad-recipe-card-thumb" aria-hidden="true">
-                  {(recipe.name || "R").slice(0, 1).toUpperCase()}
-                </div>
-                <div className="ad-recipe-card-body">
-                  <strong>{recipe.name}</strong>
-                  <span>{recipe.productName} · {recipe.category}</span>
-                  <span>{formatMoney(recipe.estimatedCost)} cost · {recipe.marginPercent ?? 0}% margin</span>
-                </div>
-                <button type="button" className="om-btn om-btn--ghost" onClick={() => openEdit(recipe)}>
-                  Edit
-                </button>
-              </article>
-            ))}
-          </div>
-        </AdPanel>
-      ) : null}
+      <div className="crd-toolbar">
+        <label className="ad-search">
+          <SearchIcon />
+          <input
+            value={searchDraft}
+            onChange={(event) => setSearchDraft(event.target.value)}
+            placeholder="Search recipes by name or menu item…"
+            aria-label="Search recipes"
+          />
+        </label>
+        <select
+          className="ad-select"
+          value={statusFilter}
+          onChange={(event) => setStatusFilter(event.target.value)}
+          aria-label="Filter by status"
+        >
+          <option value="all">All statuses</option>
+          <option value="active">Active</option>
+          <option value="inactive">Inactive</option>
+        </select>
+        <button type="button" className="om-btn om-btn--ghost" onClick={() => reload()}>
+          Filter
+        </button>
+        <button type="button" className="om-btn om-btn--primary" onClick={openCreate}>
+          <PlusIcon className="om-btn-icon" /> Add Recipe
+        </button>
+      </div>
 
-      <AdPanel
-        title="All recipes"
-        sub={recipes.length ? `${recipes.length} linked menu items` : "Build your first recipe"}
-        actions={
-          <div className="ad-toolbar ad-toolbar--inline">
-            <label className="ad-search">
-              <SearchIcon />
-              <input
-                value={searchDraft}
-                onChange={(event) => setSearchDraft(event.target.value)}
-                placeholder="Search recipes…"
-                aria-label="Search recipes"
-              />
-            </label>
-            <button type="button" className="om-btn om-btn--primary" onClick={openCreate}>
-              <PlusIcon className="om-btn-icon" /> Add recipe
-            </button>
-          </div>
-        }
-      >
+      <AdPanel title="Recipes Management" sub={`${filteredRecipes.length} recipes`}>
         {status !== "ready" ? (
           <AdState status={status} error={error} onRetry={reload} />
-        ) : recipes.length === 0 ? (
+        ) : filteredRecipes.length === 0 ? (
           <div className="ad-empty-state">
             <div className="ad-empty-icon" aria-hidden="true"><PlusIcon /></div>
-            <h3>No recipes yet</h3>
-            <p>
-              Create a recipe for a menu item to calculate food cost and deduct ingredients when
-              orders are completed.
-            </p>
+            <h3>No recipes found</h3>
+            <p>Create a recipe linked to a menu item and inventory ingredients.</p>
             <button type="button" className="om-btn om-btn--primary" onClick={openCreate}>
-              <PlusIcon className="om-btn-icon" /> Create first recipe
+              <PlusIcon className="om-btn-icon" /> Add Recipe
             </button>
           </div>
         ) : (
-          <div className="ad-table-wrap">
-            <table className="ad-table ad-table--recipes">
+          <>
+            <div className="crd-table-wrap">
+              <table className="crd-table">
+                <thead>
+                  <tr>
+                    <th>Image</th>
+                    <th>Recipe Name</th>
+                    <th>Menu Item</th>
+                    <th>Ingredients</th>
+                    <th>Quantity</th>
+                    <th>Unit</th>
+                    <th>Preparation</th>
+                    <th>Total Cost</th>
+                    <th>Selling Price</th>
+                    <th>Profit Margin</th>
+                    <th>Status</th>
+                    <th>Actions</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {pagedRecipes.map((recipe) => {
+                    const lines = recipe.ingredients || [];
+                    return (
+                      <tr key={recipe.id}>
+                        <td>
+                          <img
+                            className="crd-thumb"
+                            src={recipeThumb(recipe.name || recipe.productName)}
+                            alt=""
+                          />
+                        </td>
+                        <td><strong>{recipe.name}</strong></td>
+                        <td>{recipe.productName || "—"}</td>
+                        <td>
+                          {lines.map((ing) => ing.ingredientName).filter(Boolean).join(", ") || "—"}
+                        </td>
+                        <td>
+                          {lines.map((ing) => ing.quantity).join(", ") || "—"}
+                        </td>
+                        <td>
+                          {lines.map((ing) => ing.unit).join(", ") || "—"}
+                        </td>
+                        <td>
+                          <span className="ad-muted">
+                            {(recipe.instructions || "—").slice(0, 48)}
+                            {(recipe.instructions || "").length > 48 ? "…" : ""}
+                          </span>
+                        </td>
+                        <td>{formatMoney(recipe.estimatedCost)}</td>
+                        <td>{formatMoney(recipe.productPrice)}</td>
+                        <td>
+                          <span className={marginClass(recipe.marginPercent)}>
+                            {recipe.marginPercent ?? 0}%
+                          </span>
+                        </td>
+                        <td>
+                          <span className={`ad-badge ad-badge--${recipe.isActive === false ? "gray" : "green"}`}>
+                            {recipe.isActive === false ? "Inactive" : "Active"}
+                          </span>
+                        </td>
+                        <td className="ad-row-actions">
+                          <button type="button" className="ad-icon-btn" title="View" onClick={() => setViewing(recipe)}>
+                            <EyeIcon />
+                          </button>
+                          <button type="button" className="ad-icon-btn" title="Edit" onClick={() => openEdit(recipe)}>
+                            <EditIcon />
+                          </button>
+                          <button type="button" className="ad-icon-btn" title="Delete" onClick={() => remove(recipe)}>
+                            <TrashIcon />
+                          </button>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+            <div className="crd-pager">
+              <span>
+                Showing {(pageSafe - 1) * PAGE_SIZE + 1} to{" "}
+                {Math.min(pageSafe * PAGE_SIZE, filteredRecipes.length)} of{" "}
+                {filteredRecipes.length} recipes
+              </span>
+              <div className="crd-pager-btns">
+                <button
+                  type="button"
+                  disabled={pageSafe <= 1}
+                  onClick={() => setPage((current) => Math.max(1, current - 1))}
+                >
+                  Previous
+                </button>
+                {Array.from({ length: totalPages }, (_, index) => index + 1).map((num) => (
+                  <button
+                    key={num}
+                    type="button"
+                    className={num === pageSafe ? "is-on" : ""}
+                    onClick={() => setPage(num)}
+                  >
+                    {num}
+                  </button>
+                ))}
+                <button
+                  type="button"
+                  disabled={pageSafe >= totalPages}
+                  onClick={() => setPage((current) => Math.min(totalPages, current + 1))}
+                >
+                  Next
+                </button>
+              </div>
+            </div>
+          </>
+        )}
+      </AdPanel>
+
+      {viewing ? (
+        <OmModal
+          title={viewing.name}
+          onClose={() => setViewing(null)}
+          footer={
+            <>
+              <button type="button" className="om-btn om-btn--ghost" onClick={() => setViewing(null)}>
+                Close
+              </button>
+              <button
+                type="button"
+                className="om-btn om-btn--primary"
+                onClick={() => {
+                  setViewing(null);
+                  openEdit(viewing);
+                }}
+              >
+                Edit Recipe
+              </button>
+            </>
+          }
+        >
+          <div className="woa-meta">
+            <div><span>Menu Item</span><strong>{viewing.productName || "—"}</strong></div>
+            <div><span>Status</span><strong>{viewing.isActive === false ? "Inactive" : "Active"}</strong></div>
+            <div><span>Total Cost</span><strong>{formatMoney(viewing.estimatedCost)}</strong></div>
+            <div><span>Selling Price</span><strong>{formatMoney(viewing.productPrice)}</strong></div>
+            <div><span>Profit</span><strong>{formatMoney(viewing.estimatedMargin)}</strong></div>
+            <div><span>Margin</span><strong>{viewing.marginPercent ?? 0}%</strong></div>
+          </div>
+          <p style={{ marginTop: 12 }}><strong>Preparation</strong></p>
+          <p className="ad-muted">{viewing.instructions || "No instructions added."}</p>
+          <div className="ad-table-wrap" style={{ marginTop: 12 }}>
+            <table className="ad-table">
               <thead>
-                <tr>
-                  <th>Recipe</th>
-                  <th>Category</th>
-                  <th>Ingredients</th>
-                  <th>Cost / serving</th>
-                  <th>Sell price</th>
-                  <th>Profit</th>
-                  <th>Margin</th>
-                  <th>Status</th>
-                  <th>Actions</th>
-                </tr>
+                <tr><th>Ingredient</th><th>Qty</th><th>Unit</th></tr>
               </thead>
               <tbody>
-                {recipes.map((recipe) => (
-                  <tr key={recipe.id}>
-                    <td data-label="Recipe">
-                      <div className="ad-recipe-cell">
-                        <span className="ad-recipe-avatar" aria-hidden="true">
-                          {(recipe.name || "R").slice(0, 1).toUpperCase()}
-                        </span>
-                        <span>
-                          <strong>{recipe.name}</strong>
-                          <small className="ad-muted">{recipe.productName}</small>
-                        </span>
-                      </div>
-                    </td>
-                    <td data-label="Category">{recipe.category}</td>
-                    <td data-label="Ingredients">
-                      <strong>{(recipe.ingredients || []).length}</strong>
-                      <div className="ad-muted ad-recipe-ing-preview">
-                        {(recipe.ingredients || [])
-                          .slice(0, 2)
-                          .map((ing) => `${ing.quantity}${ing.unit} ${ing.ingredientName}`)
-                          .join(" · ") || "—"}
-                      </div>
-                    </td>
-                    <td data-label="Cost">{formatMoney(recipe.estimatedCost)}</td>
-                    <td data-label="Sell">{formatMoney(recipe.productPrice)}</td>
-                    <td data-label="Profit">{formatMoney(recipe.estimatedMargin)}</td>
-                    <td data-label="Margin">{recipe.marginPercent ?? 0}%</td>
-                    <td data-label="Status">
-                      <span className={`ad-badge ad-badge--${recipe.isActive === false ? "gray" : "green"}`}>
-                        {recipe.isActive === false ? "Inactive" : "Active"}
-                      </span>
-                    </td>
-                    <td className="ad-row-actions" data-label="Actions">
-                      <button type="button" className="ad-icon-btn" onClick={() => openEdit(recipe)} title="Edit">
-                        <EditIcon />
-                      </button>
-                      <button type="button" className="ad-icon-btn" onClick={() => remove(recipe)} title="Delete">
-                        <TrashIcon />
-                      </button>
-                    </td>
+                {(viewing.ingredients || []).map((ing, index) => (
+                  <tr key={`${ing.ingredientId || ing.ingredientName}-${index}`}>
+                    <td>{ing.ingredientName}</td>
+                    <td>{ing.quantity}</td>
+                    <td>{ing.unit}</td>
                   </tr>
                 ))}
               </tbody>
             </table>
           </div>
-        )}
-      </AdPanel>
+        </OmModal>
+      ) : null}
 
       {formOpen ? (
         <AdFormModal
@@ -431,12 +593,24 @@ function RecipeManagement({ onChanged }) {
             <h3 className="ad-form-section-title">Cost & pricing</h3>
             <div className="ad-cost-strip">
               <div>
-                <span>Ingredient cost</span>
+                <span>Total ingredient cost</span>
                 <strong>{formatMoney(estimatedCost)}</strong>
               </div>
               <div>
-                <span>Cost / serving</span>
-                <strong>{formatMoney(estimatedCost)}</strong>
+                <span>Selling price (menu)</span>
+                <strong>{formatMoney(sellingPrice)}</strong>
+              </div>
+              <div>
+                <span>Expected profit</span>
+                <strong className={`crd-margin crd-margin--${marginTone}`}>
+                  {formatMoney(profitAmount)}
+                </strong>
+              </div>
+              <div>
+                <span>Profit margin</span>
+                <strong className={`crd-margin crd-margin--${marginTone}`}>
+                  {profitMargin}%
+                </strong>
               </div>
             </div>
           </div>

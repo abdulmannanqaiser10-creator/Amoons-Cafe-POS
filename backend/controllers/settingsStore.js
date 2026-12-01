@@ -55,6 +55,10 @@ const SETTINGS_DEFAULTS = {
     deliveryPartner: "",
     deliveryApiKey: "",
   },
+  website: {
+    deliveryFee: 200,
+    currency: "PKR",
+  },
 };
 
 /**

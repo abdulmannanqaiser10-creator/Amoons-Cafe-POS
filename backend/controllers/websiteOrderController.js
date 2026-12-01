@@ -164,7 +164,13 @@ exports.create = async (req, res) => {
     let deliveryAddress = String(body.deliveryAddress ?? "").trim();
     const city = String(body.city ?? "").trim();
     const area = String(body.area ?? "").trim();
-    const deliveryFee = round2(Math.max(0, toNumber(body.deliveryFee)));
+
+    // Always use Settings → Website Delivery Fee (ignore client-hardcoded values).
+    const websiteSettings = await readSettings("website");
+    const configuredFee = round2(
+      Math.max(0, toNumber(websiteSettings.value?.deliveryFee, 200))
+    );
+    const deliveryFee = fulfillment === "Delivery" ? configuredFee : 0;
 
     if (fulfillment === "Pick-Up") {
       deliveryAddress = deliveryAddress || PICKUP_ADDRESS;

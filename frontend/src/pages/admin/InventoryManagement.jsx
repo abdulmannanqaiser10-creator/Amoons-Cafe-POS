@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { useSearchParams } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 
 import useResource from "../../components/admin/useResource";
 import { adminApi } from "../../api/client";
 import { formatDateTime, formatMoney } from "../../utils/format";
+import { downloadCsv } from "../../utils/exportCsv";
 import {
   AdPanel,
   AdRefresh,
@@ -12,6 +13,8 @@ import {
   AdField,
 } from "../../components/admin/AdminUi";
 import OmModal from "../../components/orders/OmModal";
+import ConfirmDialog from "../../components/orders/ConfirmDialog";
+import InventoryCafeDashboard from "./InventoryCafeDashboard";
 import {
   PlusIcon,
   EditIcon,
@@ -21,14 +24,45 @@ import {
   AlertIcon,
   TrashIcon,
 } from "../../components/Icons";
+import "./CafeInventory.css";
+
+const PO_STATUS_BADGE = {
+  Draft: "gray",
+  Sent: "blue",
+  Received: "green",
+  Confirmed: "green",
+  Cancelled: "red",
+};
+
+const emptySupplier = () => ({
+  name: "",
+  contactName: "",
+  phone: "",
+  email: "",
+  address: "",
+  notes: "",
+  paymentTerms: "",
+  itemsSupplied: "",
+  isActive: true,
+});
+
+const emptyPurchase = () => ({
+  supplierId: "",
+  invoiceNumber: "",
+  purchaseDate: new Date().toISOString().slice(0, 10),
+  notes: "",
+  status: "Draft",
+  items: [{ ingredientId: "", quantity: "", unit: "g", unitPrice: "" }],
+});
 
 const TABS = [
   { key: "dashboard", label: "Dashboard" },
-  { key: "ingredients", label: "Ingredients" },
+  { key: "ingredients", label: "Raw Materials" },
   { key: "stock", label: "Stock" },
   { key: "purchases", label: "Purchases" },
   { key: "suppliers", label: "Suppliers" },
   { key: "alerts", label: "Alerts" },
+  { key: "expiry", label: "Expiry" },
   { key: "reports", label: "Reports" },
 ];
 
@@ -65,28 +99,22 @@ function InventoryManagement({ onChanged }) {
   const [editing, setEditing] = useState(null);
   const [form, setForm] = useState(emptyIngredient());
   const [adjusting, setAdjusting] = useState(null);
-  const [adjustForm, setAdjustForm] = useState({ quantity: "", reason: "StockIn", note: "" });
+  const [adjustForm, setAdjustForm] = useState({
+    quantity: "",
+    reason: "StockIn",
+    note: "",
+    invoiceNumber: "",
+    expiryDate: "",
+  });
   const [history, setHistory] = useState(null);
   const [movements, setMovements] = useState([]);
   const [supplierFormOpen, setSupplierFormOpen] = useState(false);
   const [supplierEditing, setSupplierEditing] = useState(null);
-  const [supplierForm, setSupplierForm] = useState({
-    name: "",
-    contactName: "",
-    phone: "",
-    email: "",
-    address: "",
-    notes: "",
-  });
+  const [supplierForm, setSupplierForm] = useState(emptySupplier());
+  const [printPo, setPrintPo] = useState(null);
   const [purchaseOpen, setPurchaseOpen] = useState(false);
-  const [purchaseForm, setPurchaseForm] = useState({
-    supplierId: "",
-    invoiceNumber: "",
-    purchaseDate: new Date().toISOString().slice(0, 10),
-    notes: "",
-    confirm: true,
-    items: [{ ingredientId: "", quantity: "", unit: "g", unitPrice: "" }],
-  });
+  const [purchaseForm, setPurchaseForm] = useState(emptyPurchase());
+  const [confirmAction, setConfirmAction] = useState(null);
 
   const [saving, setSaving] = useState(false);
   const [errors, setErrors] = useState("");
@@ -103,13 +131,37 @@ function InventoryManagement({ onChanged }) {
   }, [searchDraft]);
 
   const selectTab = (key) => {
-    setTab(key);
-    if (key === "dashboard") {
+    const moduleKey = String(key || "dashboard");
+    if (moduleKey === "stock-in") {
+      setTab("stock");
+      setSearchParams({ tab: "stock", action: "in" }, { replace: true });
+      setLevel("");
+      return;
+    }
+    if (moduleKey === "stock-out") {
+      setTab("stock");
+      setSearchParams({ tab: "stock", action: "out" }, { replace: true });
+      setLevel("");
+      return;
+    }
+    if (moduleKey === "adjustment") {
+      setTab("stock");
+      setSearchParams({ tab: "stock", action: "adjust" }, { replace: true });
+      setLevel("");
+      return;
+    }
+    setTab(moduleKey);
+    if (moduleKey === "dashboard") {
       setSearchParams({}, { replace: true });
+    } else if (moduleKey === "alerts") {
+      setLevel("low");
+      setSearchParams({ tab: "alerts" }, { replace: true });
     } else {
-      setSearchParams({ tab: key }, { replace: true });
+      setSearchParams({ tab: moduleKey }, { replace: true });
     }
   };
+
+  const openModule = (key) => selectTab(key);
 
   const load = useCallback(async () => {
     const [dashboard, ingredients, suppliers, purchases, report] = await Promise.all([
@@ -147,14 +199,23 @@ function InventoryManagement({ onChanged }) {
     lowStockItems: 0,
     outOfStockItems: 0,
     totalInventoryValue: 0,
+    wastage: 0,
   };
   const alerts = data?.dashboard?.alerts || [];
+  const topConsumption = data?.dashboard?.topConsumption || [];
   const items = data?.items || [];
   const suppliers = data?.suppliers || [];
   const purchases = data?.purchases || [];
   const units = data?.units || UNITS;
   const reasons = data?.reasons || MOVE_REASONS;
   const report = data?.report;
+  const expiryItems = items.filter((item) => {
+    if (!item.expiryDate) return false;
+    const days =
+      (new Date(item.expiryDate).getTime() - Date.now()) / (1000 * 60 * 60 * 24);
+    return days <= 30;
+  });
+  const stockAction = searchParams.get("action");
 
   const sync = async (message) => {
     await reload();
@@ -223,32 +284,65 @@ function InventoryManagement({ onChanged }) {
     }
   };
 
-  const removeIngredient = async (item) => {
-    if (!window.confirm(`Delete ingredient “${item.name}”?`)) return;
-    try {
-      await adminApi.ingredients.remove(item.id);
-      await sync("Ingredient deleted");
-    } catch (problem) {
-      setErrors(problem?.response?.data?.message || problem.message || "Could not delete.");
-    }
+  const removeIngredient = (item) => {
+    setConfirmAction({
+      title: "Delete ingredient",
+      message: `Delete ingredient “${item.name}”? This cannot be undone.`,
+      confirmLabel: "Delete",
+      run: async () => {
+        await adminApi.ingredients.remove(item.id);
+        await sync("Ingredient deleted");
+      },
+    });
+  };
+
+  const openAdjust = (item, mode = stockAction) => {
+    const reason =
+      mode === "out" ? "StockOut" : mode === "adjust" ? "Adjustment" : "StockIn";
+    setAdjusting(item);
+    setAdjustForm({
+      quantity: "",
+      reason,
+      note: "",
+      invoiceNumber: "",
+      expiryDate: item.expiryDate ? String(item.expiryDate).slice(0, 10) : "",
+    });
+    setErrors("");
   };
 
   const submitAdjust = async () => {
-    const amount = Number(adjustForm.quantity);
-    if (!Number.isFinite(amount) || amount === 0) {
-      setErrors("Enter a non-zero quantity (negative to reduce).");
+    const raw = Number(adjustForm.quantity);
+    if (!Number.isFinite(raw) || raw === 0) {
+      setErrors("Enter a non-zero quantity.");
       return;
     }
+    const mode = stockAction;
+    let quantity = raw;
+    let reason = adjustForm.reason || "Adjustment";
+    if (mode === "in") {
+      quantity = Math.abs(raw);
+      reason = "StockIn";
+    } else if (mode === "out") {
+      quantity = -Math.abs(raw);
+      reason = adjustForm.reason === "Waste" ? "Waste" : "StockOut";
+    } else if (mode === "adjust") {
+      reason = "Adjustment";
+    }
+
     setSaving(true);
     setErrors("");
     try {
       await adminApi.ingredients.adjust(adjusting.id, {
-        quantity: amount,
-        reason: adjustForm.reason,
-        note: adjustForm.note,
+        quantity,
+        reason,
+        note: adjustForm.note.trim(),
+        invoiceNumber: adjustForm.invoiceNumber.trim() || undefined,
+        expiryDate: mode === "in" && adjustForm.expiryDate ? adjustForm.expiryDate : undefined,
       });
       setAdjusting(null);
-      await sync("Stock updated");
+      await sync(
+        mode === "in" ? "Stock in recorded" : mode === "out" ? "Stock out recorded" : "Stock adjusted"
+      );
     } catch (problem) {
       setErrors(problem?.response?.data?.message || problem.message || "Could not adjust stock.");
     } finally {
@@ -287,14 +381,16 @@ function InventoryManagement({ onChanged }) {
     }
   };
 
-  const removeSupplier = async (row) => {
-    if (!window.confirm(`Remove supplier “${row.name}”?`)) return;
-    try {
-      await adminApi.suppliers.remove(row.id);
-      await sync("Supplier removed");
-    } catch (problem) {
-      setErrors(problem?.response?.data?.message || problem.message || "Could not remove.");
-    }
+  const removeSupplier = (row) => {
+    setConfirmAction({
+      title: "Remove supplier",
+      message: `Remove supplier “${row.name}”? Linked ingredients will keep the supplier deactivated.`,
+      confirmLabel: "Remove",
+      run: async () => {
+        await adminApi.suppliers.remove(row.id);
+        await sync("Supplier removed");
+      },
+    });
   };
 
   const savePurchase = async () => {
@@ -310,16 +406,26 @@ function InventoryManagement({ onChanged }) {
           unitPrice: Number(row.unitPrice) || 0,
         }));
       if (!itemsPayload.length) throw new Error("Add at least one purchase line.");
+      const status = purchaseForm.status || "Draft";
       await adminApi.purchases.create({
         supplierId: purchaseForm.supplierId ? Number(purchaseForm.supplierId) : null,
         invoiceNumber: purchaseForm.invoiceNumber.trim(),
         purchaseDate: purchaseForm.purchaseDate,
         notes: purchaseForm.notes.trim(),
-        confirm: purchaseForm.confirm,
+        status,
+        send: status === "Sent",
+        receive: status === "Received",
+        confirm: status === "Received",
         items: itemsPayload,
       });
       setPurchaseOpen(false);
-      await sync(purchaseForm.confirm ? "Purchase confirmed" : "Purchase draft saved");
+      await sync(
+        status === "Received"
+          ? "Purchase received — stock increased"
+          : status === "Sent"
+            ? "Purchase order sent"
+            : "Purchase draft saved"
+      );
     } catch (problem) {
       setErrors(problem?.response?.data?.message || problem.message || "Could not save purchase.");
     } finally {
@@ -327,15 +433,46 @@ function InventoryManagement({ onChanged }) {
     }
   };
 
-  const confirmPurchase = async (row) => {
-    if (!window.confirm(`Confirm purchase ${row.invoiceNumber || `#${row.id}`} and increase stock?`)) {
-      return;
-    }
+  const receivePurchase = (row) => {
+    setConfirmAction({
+      title: "Receive purchase order",
+      message: `Mark ${row.poNumber || row.invoiceNumber || `#${row.id}`} as Received and increase stock?`,
+      confirmLabel: "Receive & stock in",
+      tone: "primary",
+      run: async () => {
+        await adminApi.purchases.receive(row.id);
+        await sync("Purchase order received — stock increased");
+      },
+    });
+  };
+
+  const sendPurchase = async (row) => {
     try {
-      await adminApi.purchases.confirm(row.id);
-      await sync("Purchase confirmed");
+      await adminApi.purchases.send(row.id);
+      await sync("Purchase order marked Sent");
     } catch (problem) {
-      setErrors(problem?.response?.data?.message || problem.message || "Could not confirm.");
+      setErrors(problem?.response?.data?.message || problem.message || "Could not send PO.");
+    }
+  };
+
+  const cancelPurchase = (row) => {
+    setConfirmAction({
+      title: "Cancel purchase order",
+      message: `Cancel ${row.poNumber || row.invoiceNumber || `#${row.id}`}?`,
+      confirmLabel: "Cancel PO",
+      run: async () => {
+        await adminApi.purchases.cancel(row.id);
+        await sync("Purchase order cancelled");
+      },
+    });
+  };
+
+  const openPrintPo = async (row) => {
+    try {
+      const result = await adminApi.purchases.get(row.id);
+      setPrintPo(result.purchase || result);
+    } catch (problem) {
+      setErrors(problem?.response?.data?.message || "Could not load purchase order.");
     }
   };
 
@@ -343,24 +480,26 @@ function InventoryManagement({ onChanged }) {
     const rows = report?.rows || [];
     if (!rows.length) return;
     const keys = Object.keys(rows[0]);
-    const lines = [
-      keys.join(","),
-      ...rows.map((row) =>
-        keys
-          .map((key) => {
-            const value = row[key] == null ? "" : String(row[key]);
-            return `"${value.replace(/"/g, '""')}"`;
-          })
-          .join(",")
-      ),
-    ];
-    const blob = new Blob([lines.join("\n")], { type: "text/csv;charset=utf-8" });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = `inventory-${reportType || "report"}.csv`;
-    link.click();
-    URL.revokeObjectURL(url);
+    downloadCsv(
+      `inventory-${reportType || "report"}.csv`,
+      keys,
+      rows.map((row) => keys.map((key) => row[key]))
+    );
+  };
+
+  const runConfirmAction = async () => {
+    if (!confirmAction?.run) return;
+    setSaving(true);
+    setErrors("");
+    try {
+      await confirmAction.run();
+      setConfirmAction(null);
+    } catch (problem) {
+      setErrors(problem?.response?.data?.message || problem.message || "Action failed.");
+      setConfirmAction(null);
+    } finally {
+      setSaving(false);
+    }
   };
 
   const lowItems = useMemo(
@@ -395,103 +534,156 @@ function InventoryManagement({ onChanged }) {
       ) : null}
 
       <div className="ad-segment" role="tablist" aria-label="Inventory sections">
-        {TABS.map((entry) => (
-          <button
-            key={entry.key}
-            type="button"
-            role="tab"
-            className={`ad-segment-btn${tab === entry.key ? " ad-segment-btn--on" : ""}`}
-            aria-selected={tab === entry.key}
-            onClick={() => selectTab(entry.key)}
-          >
-            {entry.label}
-          </button>
-        ))}
+        {TABS.map((entry) => {
+          const count =
+            entry.key === "alerts"
+              ? lowItems.length
+              : entry.key === "expiry"
+                ? expiryItems.length
+                : null;
+          return (
+            <button
+              key={entry.key}
+              type="button"
+              role="tab"
+              className={`ad-segment-btn${tab === entry.key ? " ad-segment-btn--on" : ""}`}
+              aria-selected={tab === entry.key}
+              onClick={() => selectTab(entry.key)}
+            >
+              {entry.label}
+              {count != null && count > 0 ? (
+                <span className={`ad-segment-count ad-segment-count--${entry.key === "alerts" ? "amber" : "red"}`}>
+                  {count}
+                </span>
+              ) : null}
+            </button>
+          );
+        })}
       </div>
 
       {tab === "dashboard" ? (
-        <>
-          <section className="ad-stat-grid ad-stat-grid--inventory" aria-label="Inventory summary">
-            <article className="ad-stat ad-stat--brand">
-              <span className="ad-stat-icon"><BagIcon /></span>
-              <div>
-                <span className="ad-stat-label">Total ingredients</span>
-                <strong className="ad-stat-value">{summary.totalIngredients}</strong>
-              </div>
-            </article>
-            <article className="ad-stat ad-stat--sky">
-              <span className="ad-stat-icon"><BagIcon /></span>
-              <div>
-                <span className="ad-stat-label">Available stock</span>
-                <strong className="ad-stat-value">{summary.availableStock}</strong>
-              </div>
-            </article>
-            <article className={`ad-stat ${summary.lowStockItems > 0 ? "ad-stat--warn" : "ad-stat--sky"}`}>
-              <span className="ad-stat-icon"><AlertIcon /></span>
-              <div>
-                <span className="ad-stat-label">Low stock</span>
-                <strong className="ad-stat-value">{summary.lowStockItems}</strong>
-              </div>
-            </article>
-            <article className={`ad-stat ${summary.outOfStockItems > 0 ? "ad-stat--danger" : "ad-stat--sky"}`}>
-              <span className="ad-stat-icon"><AlertIcon /></span>
-              <div>
-                <span className="ad-stat-label">Out of stock</span>
-                <strong className="ad-stat-value">{summary.outOfStockItems}</strong>
-              </div>
-            </article>
-            <article className="ad-stat ad-stat--brand">
-              <span className="ad-stat-icon"><BagIcon /></span>
-              <div>
-                <span className="ad-stat-label">Inventory value</span>
-                <strong className="ad-stat-value">{formatMoney(summary.totalInventoryValue)}</strong>
-              </div>
-            </article>
-          </section>
+        status !== "ready" ? (
+          <AdState status={status} error={error} onRetry={reload} />
+        ) : (
+          <InventoryCafeDashboard
+            summary={summary}
+            alerts={alerts}
+            topConsumption={topConsumption}
+            purchases={purchases}
+            items={items}
+            onOpenModule={openModule}
+          />
+        )
+      ) : null}
 
-          <AdPanel title="Stock alerts" sub="Ingredients at or below minimum">
-            {alerts.length === 0 ? (
-              <div className="ad-empty-state ad-empty-state--compact">
-                <div className="ad-empty-icon" aria-hidden="true"><BagIcon /></div>
-                <h3>Stock looks healthy</h3>
-                <p>All ingredients are currently above their minimum stock levels.</p>
-              </div>
-            ) : (
-              <div className="ad-table-wrap">
-                <table className="ad-table">
-                  <thead>
-                    <tr>
-                      <th>Ingredient</th>
-                      <th>Stock</th>
-                      <th>Min</th>
-                      <th>Level</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {alerts.map((row) => (
-                      <tr key={row.id}>
-                        <td data-label="Ingredient"><strong>{row.name}</strong></td>
-                        <td data-label="Stock">{row.quantity} {row.unit}</td>
-                        <td data-label="Min">{row.minStock} {row.unit}</td>
-                        <td data-label="Level">
-                          <span className={`ad-badge ad-badge--${row.level === "Out" ? "red" : "amber"}`}>
-                            {row.level}
+      {tab === "expiry" ? (
+        <AdPanel title="Expiry Management" sub={`${expiryItems.length} near-expiry or expired items`}>
+          {expiryItems.length === 0 ? (
+            <div className="ad-empty-state ad-empty-state--compact">
+              <div className="ad-empty-icon" aria-hidden="true"><ClockIcon /></div>
+              <h3>No upcoming expiries</h3>
+              <p>Set expiry dates on raw materials to track them here.</p>
+            </div>
+          ) : (
+            <div className="ad-table-wrap">
+              <table className="ad-table">
+                <thead>
+                  <tr>
+                    <th>Ingredient</th>
+                    <th>Stock</th>
+                    <th>Expiry</th>
+                    <th>Status</th>
+                    <th />
+                  </tr>
+                </thead>
+                <tbody>
+                  {expiryItems.map((item) => {
+                    const days =
+                      (new Date(item.expiryDate).getTime() - Date.now()) /
+                      (1000 * 60 * 60 * 24);
+                    const expired = days < 0;
+                    return (
+                      <tr key={item.id}>
+                        <td data-label="Ingredient"><strong>{item.name}</strong></td>
+                        <td data-label="Stock">{item.quantity} {item.unit}</td>
+                        <td data-label="Expiry">{String(item.expiryDate).slice(0, 10)}</td>
+                        <td data-label="Status">
+                          <span className={`ad-badge ad-badge--${expired ? "red" : "amber"}`}>
+                            {expired ? "Expired" : "Expiring soon"}
                           </span>
                         </td>
+                        <td className="ad-row-actions">
+                          <button type="button" className="ad-icon-btn" title="Edit" onClick={() => openEdit(item)}>
+                            <EditIcon />
+                          </button>
+                        </td>
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
-          </AdPanel>
-        </>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </AdPanel>
       ) : null}
 
       {tab === "ingredients" || tab === "stock" || tab === "alerts" ? (
         <>
+          {tab === "ingredients" ? (
+            <div className="ad-toolbar">
+              <Link className="om-btn om-btn--ghost" to="/admin/recipes">
+                Manage recipes →
+              </Link>
+              <button
+                type="button"
+                className="om-btn om-btn--ghost"
+                onClick={() =>
+                  downloadCsv(
+                    "ingredients.csv",
+                    ["Name", "Category", "SKU", "Stock", "Unit", "Min", "Buy", "Sell", "Supplier", "Level", "Recipes"],
+                    items.map((item) => [
+                      item.name,
+                      item.category,
+                      item.sku || "",
+                      item.quantity,
+                      item.unit,
+                      item.minStock,
+                      item.purchasePrice,
+                      item.sellingPrice,
+                      item.supplierName || "",
+                      item.level,
+                      item.recipeCount || 0,
+                    ])
+                  )
+                }
+              >
+                Export CSV
+              </button>
+            </div>
+          ) : null}
+          {tab === "stock" && (stockAction === "in" || stockAction === "out" || stockAction === "adjust") ? (
+            <p className="ad-page-intro-copy inv-flow-hint">
+              {stockAction === "in"
+                ? "Stock In — choose an ingredient and record received quantity, invoice, and expiry."
+                : stockAction === "out"
+                  ? "Stock Out — record usage or wastage with a reason."
+                  : "Stock Adjustment — correct damaged, expired, or missing stock."}
+            </p>
+          ) : null}
           <AdPanel
-            title={tab === "alerts" ? "Low / out of stock" : tab === "stock" ? "Stock management" : "Ingredients"}
+            title={
+              tab === "alerts"
+                ? `Low / out of stock (${lowItems.length})`
+                : tab === "stock"
+                  ? stockAction === "in"
+                    ? "Stock In"
+                    : stockAction === "out"
+                      ? "Stock Out"
+                      : stockAction === "adjust"
+                        ? "Stock Adjustment"
+                        : "Stock management"
+                  : "Raw Materials / Ingredients"
+            }
             sub={`${(tab === "alerts" ? lowItems : items).length} shown`}
             actions={
               <div className="ad-toolbar ad-toolbar--inline">
@@ -542,6 +734,7 @@ function InventoryManagement({ onChanged }) {
                       <th>Buy</th>
                       <th>Sell</th>
                       <th>Supplier</th>
+                      {tab === "ingredients" ? <th>Recipes</th> : null}
                       <th>Level</th>
                       <th />
                     </tr>
@@ -557,17 +750,35 @@ function InventoryManagement({ onChanged }) {
                         <td data-label="Buy">{formatMoney(item.purchasePrice)}</td>
                         <td data-label="Sell">{formatMoney(item.sellingPrice)}</td>
                         <td data-label="Supplier">{item.supplierName || "—"}</td>
+                        {tab === "ingredients" ? (
+                          <td data-label="Recipes">
+                            {item.recipeCount > 0 ? (
+                              <Link className="ad-panel-link" to="/admin/recipes">
+                                {item.recipeCount} linked
+                              </Link>
+                            ) : (
+                              <span className="ad-muted">—</span>
+                            )}
+                          </td>
+                        ) : null}
                         <td data-label="Level">
                           <span className={`ad-badge ad-badge--${item.level === "Out" ? "red" : item.level === "Low" ? "amber" : "green"}`}>
                             {item.level}
                           </span>
                         </td>
                         <td className="ad-row-actions">
-                          <button type="button" className="ad-icon-btn" title="Adjust stock" onClick={() => {
-                            setAdjusting(item);
-                            setAdjustForm({ quantity: "", reason: "StockIn", note: "" });
-                            setErrors("");
-                          }}>
+                          <button
+                            type="button"
+                            className="ad-icon-btn"
+                            title={
+                              stockAction === "in"
+                                ? "Stock in"
+                                : stockAction === "out"
+                                  ? "Stock out"
+                                  : "Adjust stock"
+                            }
+                            onClick={() => openAdjust(item)}
+                          >
                             <BagIcon />
                           </button>
                           <button type="button" className="ad-icon-btn" title="History" onClick={() => openHistory(item)}>
@@ -598,14 +809,7 @@ function InventoryManagement({ onChanged }) {
               className="om-btn om-btn--primary"
               onClick={() => {
                 setSupplierEditing(null);
-                setSupplierForm({
-                  name: "",
-                  contactName: "",
-                  phone: "",
-                  email: "",
-                  address: "",
-                  notes: "",
-                });
+                setSupplierForm(emptySupplier());
                 setSupplierFormOpen(true);
                 setErrors("");
               }}
@@ -627,7 +831,9 @@ function InventoryManagement({ onChanged }) {
                       <th>Name</th>
                       <th>Contact</th>
                       <th>Phone</th>
-                      <th>Email</th>
+                      <th>Payment terms</th>
+                      <th>Items supplied</th>
+                      <th>Status</th>
                       <th />
                     </tr>
                   </thead>
@@ -637,7 +843,13 @@ function InventoryManagement({ onChanged }) {
                         <td data-label="Name"><strong>{row.name}</strong></td>
                         <td data-label="Contact">{row.contactName || "—"}</td>
                         <td data-label="Phone">{row.phone || "—"}</td>
-                        <td data-label="Email">{row.email || "—"}</td>
+                        <td data-label="Payment terms">{row.paymentTerms || "—"}</td>
+                        <td data-label="Items supplied">{row.itemsSupplied || "—"}</td>
+                        <td data-label="Status">
+                          <span className={`ad-badge ad-badge--${row.isActive === false ? "gray" : "green"}`}>
+                            {row.isActive === false ? "Inactive" : "Active"}
+                          </span>
+                        </td>
                         <td className="ad-row-actions">
                           <button
                             type="button"
@@ -645,12 +857,16 @@ function InventoryManagement({ onChanged }) {
                             onClick={() => {
                               setSupplierEditing(row);
                               setSupplierForm({
+                                ...emptySupplier(),
                                 name: row.name || "",
                                 contactName: row.contactName || "",
                                 phone: row.phone || "",
                                 email: row.email || "",
                                 address: row.address || "",
+                                paymentTerms: row.paymentTerms || "",
+                                itemsSupplied: row.itemsSupplied || "",
                                 notes: row.notes || "",
+                                isActive: row.isActive !== false,
                               });
                               setSupplierFormOpen(true);
                               setErrors("");
@@ -679,26 +895,19 @@ function InventoryManagement({ onChanged }) {
               type="button"
               className="om-btn om-btn--primary"
               onClick={() => {
-                setPurchaseForm({
-                  supplierId: "",
-                  invoiceNumber: "",
-                  purchaseDate: new Date().toISOString().slice(0, 10),
-                  notes: "",
-                  confirm: true,
-                  items: [{ ingredientId: "", quantity: "", unit: "g", unitPrice: "" }],
-                });
+                setPurchaseForm(emptyPurchase());
                 setPurchaseOpen(true);
                 setErrors("");
               }}
             >
-              <PlusIcon /> New purchase
+              <PlusIcon /> New purchase order
             </button>
           </div>
-          <AdPanel title="Purchases" sub={`${purchases.length} recent`}>
+          <AdPanel title="Purchase Orders" sub={`${purchases.length} recent`}>
             {purchases.length === 0 ? (
               <div className="ad-empty-state ad-empty-state--compact">
-                <h3>No purchases yet</h3>
-                <p>Record a purchase to increase ingredient stock with invoice tracking.</p>
+                <h3>No purchase orders yet</h3>
+                <p>Create a PO for a supplier. Marking it Received automatically stocks in items.</p>
               </div>
             ) : (
               <div className="ad-table-wrap">
@@ -706,6 +915,7 @@ function InventoryManagement({ onChanged }) {
                   <thead>
                     <tr>
                       <th>Date</th>
+                      <th>PO #</th>
                       <th>Invoice</th>
                       <th>Supplier</th>
                       <th>Total</th>
@@ -717,14 +927,32 @@ function InventoryManagement({ onChanged }) {
                     {purchases.map((row) => (
                       <tr key={row.id}>
                         <td data-label="Date">{String(row.purchaseDate).slice(0, 10)}</td>
-                        <td data-label="Invoice">{row.invoiceNumber || `#${row.id}`}</td>
+                        <td data-label="PO #">{row.poNumber || `PO-${row.id}`}</td>
+                        <td data-label="Invoice">{row.invoiceNumber || "—"}</td>
                         <td data-label="Supplier">{row.supplierName || "—"}</td>
                         <td data-label="Total">{formatMoney(row.totalAmount)}</td>
-                        <td data-label="Status">{row.status}</td>
+                        <td data-label="Status">
+                          <span className={`ad-badge ad-badge--${PO_STATUS_BADGE[row.status] || "amber"}`}>
+                            {row.status}
+                          </span>
+                        </td>
                         <td className="ad-row-actions">
+                          <button type="button" className="om-btn om-btn--ghost" onClick={() => openPrintPo(row)}>
+                            Print
+                          </button>
                           {row.status === "Draft" ? (
-                            <button type="button" className="om-btn om-btn--ghost" onClick={() => confirmPurchase(row)}>
-                              Confirm
+                            <button type="button" className="om-btn om-btn--ghost" onClick={() => sendPurchase(row)}>
+                              Send
+                            </button>
+                          ) : null}
+                          {row.status === "Draft" || row.status === "Sent" ? (
+                            <button type="button" className="om-btn om-btn--primary" onClick={() => receivePurchase(row)}>
+                              Receive
+                            </button>
+                          ) : null}
+                          {row.status === "Draft" || row.status === "Sent" ? (
+                            <button type="button" className="om-btn om-btn--ghost" onClick={() => cancelPurchase(row)}>
+                              Cancel
                             </button>
                           ) : null}
                         </td>
@@ -853,7 +1081,15 @@ function InventoryManagement({ onChanged }) {
 
       {adjusting ? (
         <AdFormModal
-          title={`Adjust ${adjusting.name}`}
+          title={
+            stockAction === "in"
+              ? `Stock In · ${adjusting.name}`
+              : stockAction === "out"
+                ? `Stock Out · ${adjusting.name}`
+                : stockAction === "adjust"
+                  ? `Adjustment · ${adjusting.name}`
+                  : `Adjust ${adjusting.name}`
+          }
           onClose={() => setAdjusting(null)}
           onSubmit={(event) => {
             event?.preventDefault?.();
@@ -863,18 +1099,75 @@ function InventoryManagement({ onChanged }) {
           error={errors}
         >
           <p className="ad-muted">Current: {adjusting.quantity} {adjusting.unit}</p>
-          <AdField label="Quantity (+ in / − out)" htmlFor="adj-qty">
-            <input id="adj-qty" type="number" step="0.001" value={adjustForm.quantity} onChange={(e) => setAdjustForm((p) => ({ ...p, quantity: e.target.value }))} />
+          <AdField
+            label={
+              stockAction === "out" || stockAction === "in"
+                ? "Quantity"
+                : "Quantity (+ in / − out)"
+            }
+            htmlFor="adj-qty"
+          >
+            <input
+              id="adj-qty"
+              type="number"
+              step="0.001"
+              min={stockAction === "in" || stockAction === "out" ? "0" : undefined}
+              value={adjustForm.quantity}
+              onChange={(e) => setAdjustForm((p) => ({ ...p, quantity: e.target.value }))}
+            />
           </AdField>
-          <AdField label="Reason" htmlFor="adj-reason">
-            <select id="adj-reason" value={adjustForm.reason} onChange={(e) => setAdjustForm((p) => ({ ...p, reason: e.target.value }))}>
-              {reasons.map((reason) => (
-                <option key={reason} value={reason}>{reason}</option>
-              ))}
-            </select>
-          </AdField>
-          <AdField label="Note" htmlFor="adj-note">
-            <input id="adj-note" value={adjustForm.note} onChange={(e) => setAdjustForm((p) => ({ ...p, note: e.target.value }))} />
+          {stockAction === "in" ? (
+            <>
+              <AdField label="Invoice / reference #" htmlFor="adj-invoice">
+                <input
+                  id="adj-invoice"
+                  value={adjustForm.invoiceNumber}
+                  onChange={(e) => setAdjustForm((p) => ({ ...p, invoiceNumber: e.target.value }))}
+                />
+              </AdField>
+              <AdField label="Expiry date" htmlFor="adj-expiry">
+                <input
+                  id="adj-expiry"
+                  type="date"
+                  value={adjustForm.expiryDate}
+                  onChange={(e) => setAdjustForm((p) => ({ ...p, expiryDate: e.target.value }))}
+                />
+              </AdField>
+            </>
+          ) : null}
+          {stockAction === "out" ? (
+            <AdField label="Reason" htmlFor="adj-reason">
+              <select
+                id="adj-reason"
+                value={adjustForm.reason}
+                onChange={(e) => setAdjustForm((p) => ({ ...p, reason: e.target.value }))}
+              >
+                <option value="StockOut">Stock out</option>
+                <option value="Waste">Waste</option>
+                <option value="Return">Return</option>
+              </select>
+            </AdField>
+          ) : null}
+          {stockAction === "adjust" || !stockAction ? (
+            <AdField label="Reason" htmlFor="adj-reason">
+              <select
+                id="adj-reason"
+                value={adjustForm.reason}
+                onChange={(e) => setAdjustForm((p) => ({ ...p, reason: e.target.value }))}
+              >
+                {reasons.map((reason) => (
+                  <option key={reason} value={reason}>{reason}</option>
+                ))}
+              </select>
+            </AdField>
+          ) : null}
+          <AdField label={stockAction === "out" ? "Reason note" : "Note"} htmlFor="adj-note">
+            <input
+              id="adj-note"
+              value={adjustForm.note}
+              onChange={(e) => setAdjustForm((p) => ({ ...p, note: e.target.value }))}
+              placeholder={stockAction === "adjust" ? "Why adjust?" : ""}
+            />
           </AdField>
         </AdFormModal>
       ) : null}
@@ -938,6 +1231,23 @@ function InventoryManagement({ onChanged }) {
           <AdField label="Email" htmlFor="sup-email">
             <input id="sup-email" value={supplierForm.email} onChange={(e) => setSupplierForm((p) => ({ ...p, email: e.target.value }))} />
           </AdField>
+          <AdField label="Payment terms" htmlFor="sup-terms">
+            <input
+              id="sup-terms"
+              value={supplierForm.paymentTerms}
+              onChange={(e) => setSupplierForm((p) => ({ ...p, paymentTerms: e.target.value }))}
+              placeholder="e.g. Net 30"
+            />
+          </AdField>
+          <AdField label="Items supplied" htmlFor="sup-items">
+            <textarea
+              id="sup-items"
+              rows={2}
+              value={supplierForm.itemsSupplied}
+              onChange={(e) => setSupplierForm((p) => ({ ...p, itemsSupplied: e.target.value }))}
+              placeholder="Coffee beans, milk, sugar…"
+            />
+          </AdField>
           <AdField label="Address" htmlFor="sup-address">
             <textarea id="sup-address" rows={2} value={supplierForm.address} onChange={(e) => setSupplierForm((p) => ({ ...p, address: e.target.value }))} />
           </AdField>
@@ -969,14 +1279,25 @@ function InventoryManagement({ onChanged }) {
           <AdField label="Date" htmlFor="pur-date">
             <input id="pur-date" type="date" value={purchaseForm.purchaseDate} onChange={(e) => setPurchaseForm((p) => ({ ...p, purchaseDate: e.target.value }))} />
           </AdField>
-          <label className="ad-check">
-            <input
-              type="checkbox"
-              checked={purchaseForm.confirm}
-              onChange={(e) => setPurchaseForm((p) => ({ ...p, confirm: e.target.checked }))}
+          <AdField label="Status" htmlFor="pur-status">
+            <select
+              id="pur-status"
+              value={purchaseForm.status || "Draft"}
+              onChange={(e) => setPurchaseForm((p) => ({ ...p, status: e.target.value }))}
+            >
+              <option value="Draft">Draft</option>
+              <option value="Sent">Sent</option>
+              <option value="Received">Received (stock in now)</option>
+            </select>
+          </AdField>
+          <AdField label="Notes" htmlFor="pur-notes">
+            <textarea
+              id="pur-notes"
+              rows={2}
+              value={purchaseForm.notes}
+              onChange={(e) => setPurchaseForm((p) => ({ ...p, notes: e.target.value }))}
             />
-            Confirm and increase stock now
-          </label>
+          </AdField>
           <div className="ad-recipe-ings">
             <strong>Lines</strong>
             {purchaseForm.items.map((row, index) => (
@@ -1063,6 +1384,73 @@ function InventoryManagement({ onChanged }) {
             </button>
           </div>
         </AdFormModal>
+      ) : null}
+
+      {printPo ? (
+        <OmModal
+          title={`Purchase Order ${printPo.poNumber || `#${printPo.id}`}`}
+          onClose={() => setPrintPo(null)}
+          footer={
+            <>
+              <button type="button" className="om-btn om-btn--ghost" onClick={() => setPrintPo(null)}>
+                Close
+              </button>
+              <button
+                type="button"
+                className="om-btn om-btn--primary"
+                onClick={() => window.print()}
+              >
+                Print
+              </button>
+            </>
+          }
+        >
+          <div className="woa-meta">
+            <div><span>PO Number</span><strong>{printPo.poNumber || `PO-${printPo.id}`}</strong></div>
+            <div><span>Status</span><strong>{printPo.status}</strong></div>
+            <div><span>Supplier</span><strong>{printPo.supplierName || "—"}</strong></div>
+            <div><span>Date</span><strong>{String(printPo.purchaseDate || "").slice(0, 10)}</strong></div>
+            <div><span>Invoice</span><strong>{printPo.invoiceNumber || "—"}</strong></div>
+            <div><span>Total</span><strong>{formatMoney(printPo.totalAmount)}</strong></div>
+          </div>
+          <div className="ad-table-wrap" style={{ marginTop: 14 }}>
+            <table className="ad-table">
+              <thead>
+                <tr>
+                  <th>Item</th>
+                  <th>Qty</th>
+                  <th>Unit</th>
+                  <th>Unit price</th>
+                  <th>Line total</th>
+                </tr>
+              </thead>
+              <tbody>
+                {(printPo.items || []).map((line) => (
+                  <tr key={line.id || `${line.ingredientId}-${line.quantity}`}>
+                    <td>{line.ingredientName}</td>
+                    <td>{line.quantity}</td>
+                    <td>{line.unit}</td>
+                    <td>{formatMoney(line.unitPrice)}</td>
+                    <td>{formatMoney(line.lineTotal)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          {printPo.notes ? <p className="ad-muted" style={{ marginTop: 12 }}>Notes: {printPo.notes}</p> : null}
+        </OmModal>
+      ) : null}
+
+      {confirmAction ? (
+        <ConfirmDialog
+          title={confirmAction.title}
+          message={confirmAction.message}
+          confirmLabel={confirmAction.confirmLabel || "Confirm"}
+          tone={confirmAction.tone || "danger"}
+          busy={saving}
+          onCancel={() => setConfirmAction(null)}
+          onConfirm={runConfirmAction}
+        />
       ) : null}
     </div>
   );

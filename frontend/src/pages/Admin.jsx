@@ -16,7 +16,6 @@ import Integrations from "./admin/Integrations";
 import OrderManagement from "./OrderManagement";
 import WebsiteOrderAlert from "../components/admin/WebsiteOrderAlert";
 import LexcoreCredit from "../components/LexcoreCredit";
-import AmoonsMark from "../components/AmoonsMark";
 import { touchCatalogue, useMenu } from "../components/MenuProvider";
 import { adminApi, authApi, companyApi, errorMessage, logoutSession } from "../api/client";
 import {
@@ -40,20 +39,17 @@ import "./AdminPanel.css";
 const NAV_ITEMS = [
   { to: "/admin", end: true, label: "Dashboard", Glyph: ChartIcon },
   { to: "/admin/orders", label: "Orders", Glyph: ClipboardIcon },
-  { to: "/admin/reports", label: "Reports", Glyph: TrendingIcon },
   { to: "/admin/menu", label: "Menu Items", Glyph: CutleryIcon },
   { to: "/admin/categories", label: "Categories", Glyph: FlagIcon },
   { to: "/admin/recipes", label: "Recipes", Glyph: CutleryIcon },
   { to: "/admin/inventory", label: "Inventory", Glyph: BagIcon },
-  { to: "/admin/inventory?tab=suppliers", label: "Suppliers", Glyph: UserIcon },
-  { to: "/admin/inventory?tab=purchases", label: "Purchases", Glyph: WalletIcon },
-  { to: "/admin/inventory?tab=alerts", label: "Stock Alerts", Glyph: BellIcon },
   { to: "/admin/tables", label: "Tables", Glyph: MapPinIcon },
   { to: "/admin/customers", label: "Customers", Glyph: UserIcon },
   { to: "/admin/rewards", label: "Rewards", Glyph: WalletIcon },
   { to: "/admin/staff", label: "Staff", Glyph: UserIcon },
   { to: "/admin/settings", label: "Settings", Glyph: GearIcon },
   { to: "/admin/integrations", label: "Integrations", Glyph: UsbIcon },
+  { to: "/admin/reports", label: "Reports", Glyph: TrendingIcon },
 ];
 
 const PAGE_META = [
@@ -261,8 +257,7 @@ function Admin() {
       <aside className="ad-rail" aria-label="Admin navigation">
         <div className="ad-rail-head">
           <div className="ad-rail-brand-wrap" title={brandName}>
-            <AmoonsMark className="ad-rail-mark" />
-            <span className="ad-rail-brand ad-rail-brand--est">
+            <span className="ad-rail-brand ad-rail-brand--est ad-rail-brand--text-only">
               <strong className="ad-rail-est">{brandName}</strong>
               <small>Admin Panel</small>
             </span>
@@ -321,14 +316,6 @@ function Admin() {
             <PowerIcon className="ad-rail-out-icon" />
             <span className="ad-nav-label">Log Out</span>
           </button>
-
-          <div className="ad-rail-status" aria-live="polite" title="System Online · v1.0.0">
-            <span className="ad-rail-online">
-              <span className="ad-rail-dot" aria-hidden="true" />
-              <span className="ad-nav-label">System Online</span>
-            </span>
-            <span className="ad-rail-version">v1.0.0</span>
-          </div>
 
           <div className="ad-powered-foot">
             <LexcoreCredit compact />
@@ -397,8 +384,12 @@ function Admin() {
                 {(profile?.name || "A").slice(0, 1).toUpperCase()}
               </span>
               <span className="ad-top-profile-copy">
-                <strong>{profile?.name || "Admin"}</strong>
-                <small>{profile ? "Administrator" : profileError || "Loading…"}</small>
+                <strong className="ad-top-profile-name">
+                  {profile?.name || "Admin"}
+                </strong>
+                <small className="ad-top-profile-role">
+                  {profile ? "Administrator" : profileError || "Loading…"}
+                </small>
               </span>
             </span>
           </div>

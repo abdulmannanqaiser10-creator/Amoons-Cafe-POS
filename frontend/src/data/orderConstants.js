@@ -17,12 +17,12 @@ export const ORDER_CHANNELS = [
 /** Kept only so historic orders can still be filtered/displayed. */
 export const LEGACY_ORDER_CHANNELS = ["Foodpanda"];
 
-export const PAYMENT_METHODS = ["Cash", "Card"];
+export const PAYMENT_METHODS = ["Cash", "Card", "Bank Transfer"];
 
 export const PAYMENT_STATUSES = ["Paid", "Unpaid"];
 
 /** Channels that require a delivery address (includes legacy Foodpanda rows). */
-export const DELIVERY_CHANNELS = ["Delivery", "Foodpanda"];
+export const DELIVERY_CHANNELS = ["Delivery", "Foodpanda", "Web"];
 
 /** A closed order is finished for good: no edits, no status moves, no cancel. */
 export const CLOSED_STATUSES = ["Cancelled", "Reversed"];

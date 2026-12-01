@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useLocation, useNavigate } from "react-router-dom";
 
 import {
   adminApi,
@@ -69,6 +69,7 @@ function StatusBadge({ value }) {
 
 function OrderManagement({ mode = "staff" } = {}) {
   const navigate = useNavigate();
+  const location = useLocation();
   const isAdmin = mode === "admin";
   const backTo = isAdmin ? "/admin" : "/home";
   const [orders, setOrders] = useState([]);
@@ -92,8 +93,10 @@ function OrderManagement({ mode = "staff" } = {}) {
   const [cancelOrder, setCancelOrder] = useState(null);
   const [deleteOrder, setDeleteOrder] = useState(null);
   const [printTarget, setPrintTarget] = useState(null);
+  const [highlightId, setHighlightId] = useState(null);
   const knownIdsRef = useRef(new Set());
   const primedRef = useRef(false);
+  const highlightHandledRef = useRef(null);
 
   const load = useCallback(async ({ silent = false } = {}) => {
     if (!silent) setStatus("loading");
@@ -178,6 +181,40 @@ function OrderManagement({ mode = "staff" } = {}) {
     const timer = window.setInterval(() => load({ silent: true }), 10000);
     return () => window.clearInterval(timer);
   }, [load]);
+
+  // Open the exact website/POS order passed via navigation state.
+  useEffect(() => {
+    const targetId = Number(location.state?.highlightOrderId);
+    if (!Number.isInteger(targetId) || targetId < 1) return;
+    if (highlightHandledRef.current === targetId) return;
+    highlightHandledRef.current = targetId;
+    setHighlightId(targetId);
+
+    let cancelled = false;
+    (async () => {
+      try {
+        const full = await ordersApi.get(targetId);
+        if (cancelled) return;
+        setSelected(full);
+        setNotice({
+          type: "success",
+          text: `Opened ${full.orderNumber || `order #${targetId}`}`,
+        });
+        window.setTimeout(() => setNotice(null), 3500);
+        navigate(location.pathname, { replace: true, state: {} });
+      } catch (problem) {
+        if (cancelled) return;
+        setNotice({
+          type: "error",
+          text: errorMessage(problem, "Could not open the selected order."),
+        });
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [location.state, location.pathname, navigate]);
 
   const showNotice = (type, text) => {
     setNotice({ type, text });
@@ -388,9 +425,11 @@ function OrderManagement({ mode = "staff" } = {}) {
   return (
     <main className={`om-page mp-page mp-orders${isAdmin ? " mp-page--admin" : ""}`}>
       <header className="om-head">
-        <button type="button" className="om-back" onClick={() => navigate(backTo)}>
-          <ArrowLeftIcon className="om-back-icon" /> Back
-        </button>
+        {!isAdmin ? (
+          <button type="button" className="om-back" onClick={() => navigate(backTo)}>
+            <ArrowLeftIcon className="om-back-icon" /> Back
+          </button>
+        ) : null}
         <div className="om-heading">
           <h1 className="om-title">Order Management</h1>
           <p className="om-sub">
@@ -414,6 +453,15 @@ function OrderManagement({ mode = "staff" } = {}) {
         <MetricCard label="Orders Today" value={stats?.todayOrders ?? "—"} hint="Created today" icon={CartIcon} />
         <MetricCard label="In The Kitchen" value={stats ? kitchenOrders : "—"} hint={`${stats?.pending ?? 0} pending · ${stats?.preparing ?? 0} preparing · ${stats?.ready ?? 0} ready`} icon={ClockIcon} />
         <MetricCard label="Outstanding" value={stats ? formatMoney(stats.outstanding) : "—"} hint={`${stats?.unpaidOrders ?? 0} unpaid or partial orders`} icon={AlertIcon} tone="amber" />
+        {isAdmin ? (
+          <MetricCard
+            label="Revenue Today"
+            value={stats ? formatMoney(stats.todayRevenue) : "—"}
+            hint="Completed paid orders today"
+            icon={CardIcon}
+            tone="green"
+          />
+        ) : null}
       </section>
 
       <form className="om-filters" onSubmit={applyFilters}>
@@ -450,7 +498,10 @@ function OrderManagement({ mode = "staff" } = {}) {
               ) : orders.length === 0 ? (
                 <tr><td colSpan="9"><StateBlock status="ready" empty="No orders match these filters." /></td></tr>
               ) : orders.map((order, index) => (
-                <tr className="om-row" key={order.id}>
+                <tr
+                  className={`om-row${Number(order.id) === Number(highlightId) ? " om-row--highlight" : ""}`}
+                  key={order.id}
+                >
                   <td data-label="#">{(page - 1) * pageSize + index + 1}</td>
                   <td data-label="Order ID"><button type="button" className="om-row-trigger om-order-number" onClick={() => loadOrder(order)}>{order.orderNumber}</button><span className="om-cell-sub">{formatDateTime(order.createdAt)}</span></td>
                   <td data-label="Items"><span className="om-cell-strong om-cell-truncate">{order.items.map((item) => item.name).join(", ") || "No items"}</span><span className="om-cell-sub">({order.itemCount} {order.itemCount === 1 ? "item" : "items"})</span></td>

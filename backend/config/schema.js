@@ -413,17 +413,22 @@ const STEPS = [
         WHERE order_id IS NOT NULL;
 
       CREATE TABLE IF NOT EXISTS suppliers (
-        id           SERIAL PRIMARY KEY,
-        name         VARCHAR(160) NOT NULL,
-        contact_name VARCHAR(120),
-        phone        VARCHAR(40),
-        email        VARCHAR(160),
-        address      TEXT,
-        notes        TEXT,
-        is_active    BOOLEAN NOT NULL DEFAULT true,
-        created_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
-        updated_at   TIMESTAMPTZ NOT NULL DEFAULT now()
+        id             SERIAL PRIMARY KEY,
+        name           VARCHAR(160) NOT NULL,
+        contact_name   VARCHAR(120),
+        phone          VARCHAR(40),
+        email          VARCHAR(160),
+        address        TEXT,
+        notes          TEXT,
+        payment_terms  VARCHAR(120),
+        items_supplied TEXT,
+        is_active      BOOLEAN NOT NULL DEFAULT true,
+        created_at     TIMESTAMPTZ NOT NULL DEFAULT now(),
+        updated_at     TIMESTAMPTZ NOT NULL DEFAULT now()
       );
+
+      ALTER TABLE suppliers ADD COLUMN IF NOT EXISTS payment_terms VARCHAR(120);
+      ALTER TABLE suppliers ADD COLUMN IF NOT EXISTS items_supplied TEXT;
 
       CREATE UNIQUE INDEX IF NOT EXISTS uniq_suppliers_name ON suppliers (lower(name));
 
@@ -446,6 +451,7 @@ const STEPS = [
       CREATE TABLE IF NOT EXISTS purchases (
         id              SERIAL PRIMARY KEY,
         supplier_id     INTEGER REFERENCES suppliers(id) ON DELETE SET NULL,
+        po_number       VARCHAR(40),
         invoice_number  VARCHAR(80),
         purchase_date   DATE NOT NULL DEFAULT CURRENT_DATE,
         status          VARCHAR(20) NOT NULL DEFAULT 'Draft',
@@ -457,9 +463,19 @@ const STEPS = [
         updated_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
 
         CONSTRAINT purchases_status_check
-          CHECK (status IN ('Draft','Confirmed','Cancelled')),
+          CHECK (status IN ('Draft','Sent','Received','Confirmed','Cancelled')),
         CONSTRAINT purchases_total_check CHECK (total_amount >= 0)
       );
+
+      ALTER TABLE purchases ADD COLUMN IF NOT EXISTS po_number VARCHAR(40);
+      ALTER TABLE purchases DROP CONSTRAINT IF EXISTS purchases_status_check;
+      ALTER TABLE purchases
+        ADD CONSTRAINT purchases_status_check
+        CHECK (status IN ('Draft','Sent','Received','Confirmed','Cancelled'));
+      UPDATE purchases SET status = 'Received' WHERE status = 'Confirmed';
+      CREATE UNIQUE INDEX IF NOT EXISTS uniq_purchases_po_number
+        ON purchases (po_number)
+        WHERE po_number IS NOT NULL AND po_number <> '';
 
       CREATE TABLE IF NOT EXISTS purchase_items (
         id              SERIAL PRIMARY KEY,

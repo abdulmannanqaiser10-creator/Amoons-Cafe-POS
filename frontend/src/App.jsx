@@ -1,4 +1,4 @@
-import { Routes, Route, Navigate, useLocation } from "react-router-dom";
+import { Routes, Route, Navigate, useLocation, useParams } from "react-router-dom";
 import { useEffect } from "react";
 
 import Login from "./pages/Login";
@@ -14,6 +14,16 @@ import Help from "./pages/Help";
 import DigitalMenu from "./pages/digital-menu/DigitalMenu";
 import { applyDisplayPreferences } from "./utils/preferences";
 import "./pages/ModulePages.css";
+
+/** /orders/:id → till Current Order form for that order. */
+function OrderDeepLink() {
+  const { id } = useParams();
+  const orderId = Number(id);
+  if (!Number.isInteger(orderId) || orderId < 1) {
+    return <Navigate to="/orders" replace />;
+  }
+  return <Navigate to="/home" replace state={{ editOrderId: orderId }} />;
+}
 
 /** Tab title for each screen, so the browser history reads like the app. */
 const PAGE_TITLES = [
@@ -107,6 +117,16 @@ function App() {
         element={
           <ProtectedRoute role="authenticated">
             <OrderManagement />
+          </ProtectedRoute>
+        }
+      />
+
+      {/* Deep-link: open Current Order form for a specific order id */}
+      <Route
+        path="/orders/:id"
+        element={
+          <ProtectedRoute role="authenticated">
+            <OrderDeepLink />
           </ProtectedRoute>
         }
       />

@@ -1,5 +1,6 @@
 const db = require("../config/db");
 const { serverError } = require("../helpers/http");
+const { readSettings } = require("./settingsStore");
 
 const MENU_SQL = `
   SELECT p.id,
@@ -36,7 +37,7 @@ function slugify(value) {
  */
 exports.menu = async (req, res) => {
   try {
-    const [products, categories] = await Promise.all([
+    const [products, categories, website] = await Promise.all([
       db.query(MENU_SQL),
       db.query(
         `SELECT id, name, sort_order AS "sortOrder", is_active AS "isActive"
@@ -44,7 +45,10 @@ exports.menu = async (req, res) => {
           WHERE is_active = true
           ORDER BY sort_order, name`
       ),
+      readSettings("website"),
     ]);
+
+    const deliveryFee = Math.max(0, Number(website.value?.deliveryFee) || 0);
 
     res.json({
       categories: categories.rows.map((row) => ({
@@ -68,7 +72,29 @@ exports.menu = async (req, res) => {
             String(row.name || "").trim()
           ),
         })),
+      deliveryFee,
+      website: {
+        deliveryFee,
+        currency: website.value?.currency || "PKR",
+      },
       updatedAt: new Date().toISOString(),
+    });
+  } catch (error) {
+    serverError(res, error);
+  }
+};
+
+/**
+ * Lightweight public config for website cart/checkout (no menu payload).
+ */
+exports.config = async (_req, res) => {
+  try {
+    const website = await readSettings("website");
+    const deliveryFee = Math.max(0, Number(website.value?.deliveryFee) || 0);
+    res.json({
+      deliveryFee,
+      currency: website.value?.currency || "PKR",
+      updatedAt: website.updatedAt || new Date().toISOString(),
     });
   } catch (error) {
     serverError(res, error);

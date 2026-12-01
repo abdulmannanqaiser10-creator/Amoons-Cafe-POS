@@ -12,6 +12,7 @@ const {
 router.use(requireWebsiteKey);
 
 router.get("/menu", websiteMenu.menu);
+router.get("/config", websiteMenu.config);
 
 router.post("/customer/register", websiteCustomers.register);
 router.get("/customer/me", requireCustomer, websiteCustomers.me);

@@ -42,6 +42,7 @@ exports.me = async (req, res) => {
 exports.login = async (req, res) => {
   try {
     const pin = String(req.body?.pin ?? "").trim();
+    const identity = String(req.body?.identity ?? "").trim().toLowerCase();
 
     if (!/^\d{5}$/.test(pin)) {
       return res.status(400).json({
@@ -50,7 +51,9 @@ exports.login = async (req, res) => {
     }
 
     const result = await db.query(
-      "SELECT id, role, pin_hash, is_active FROM users ORDER BY is_active DESC, id"
+      `SELECT id, role, pin_hash, is_active, email, display_name
+         FROM users
+        ORDER BY is_active DESC, id`
     );
 
     const matches = [];
@@ -61,7 +64,15 @@ exports.login = async (req, res) => {
         user.pin_hash
       );
 
-      if (isMatch) matches.push(user);
+      if (!isMatch) continue;
+
+      if (identity) {
+        const email = String(user.email || "").trim().toLowerCase();
+        const name = String(user.display_name || "").trim().toLowerCase();
+        if (identity !== email && identity !== name) continue;
+      }
+
+      matches.push(user);
     }
 
     const activeMatches = matches.filter((user) => user.is_active !== false);
@@ -74,7 +85,9 @@ exports.login = async (req, res) => {
     const matchedUser = activeMatches[0] || matches[0];
     if (!matchedUser) {
       return res.status(401).json({
-        message: "Invalid PIN",
+        message: identity
+          ? "Invalid credentials for that email/username"
+          : "Invalid PIN",
       });
     }
 

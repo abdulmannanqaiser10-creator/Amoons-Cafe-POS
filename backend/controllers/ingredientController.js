@@ -43,7 +43,12 @@ const ITEM_SQL = `
            WHEN i.quantity <= i.min_stock THEN 'Low'
            ELSE 'OK'
          END AS level,
-         round((i.quantity * i.purchase_price)::numeric, 2)::float AS value
+         round((i.quantity * i.purchase_price)::numeric, 2)::float AS value,
+         (
+           SELECT count(*)::int
+             FROM recipe_ingredients ri
+            WHERE ri.ingredient_id = i.id
+         ) AS "recipeCount"
     FROM ingredients i
     LEFT JOIN suppliers s ON s.id = i.supplier_id
 `;
@@ -427,12 +432,19 @@ exports.adjust = async (req, res) => {
     const quantity = Number(req.body?.quantity);
     const reason = String(req.body?.reason || "Adjustment");
     const note = text(req.body?.note, 300);
+    const reference = text(req.body?.reference ?? req.body?.invoiceNumber, 80);
+    const expiryDate = req.body?.expiryDate
+      ? String(req.body.expiryDate).slice(0, 10)
+      : null;
 
     if (!MOVE_REASONS.includes(reason)) {
       return badRequest(res, "Unknown stock movement reason.");
     }
     if (!Number.isFinite(quantity) || quantity === 0) {
       return badRequest(res, "Enter a non-zero quantity (negative to reduce stock).");
+    }
+    if (expiryDate && !/^\d{4}-\d{2}-\d{2}$/.test(expiryDate)) {
+      return badRequest(res, "Expiry date must be YYYY-MM-DD.");
     }
 
     await client.query("BEGIN");
@@ -441,11 +453,20 @@ exports.adjust = async (req, res) => {
       quantity,
       reason,
       note,
+      reference: reference || null,
       userId: req.user?.id ?? null,
     });
     if (result.error) {
       await client.query("ROLLBACK");
       return badRequest(res, result.error);
+    }
+    if (expiryDate) {
+      await client.query(
+        `UPDATE ingredients
+            SET expiry_date = $1::date, updated_at = now()
+          WHERE id = $2`,
+        [expiryDate, id]
+      );
     }
     await client.query("COMMIT");
 

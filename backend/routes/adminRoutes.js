@@ -52,11 +52,15 @@ router.post("/suppliers", suppliers.create);
 router.put("/suppliers/:id", suppliers.update);
 router.delete("/suppliers/:id", suppliers.remove);
 
-/* Purchases */
+/* Purchases / Purchase Orders */
 router.get("/purchases", purchases.list);
 router.get("/purchases/:id", purchases.get);
 router.post("/purchases", purchases.create);
+router.put("/purchases/:id", purchases.update);
+router.post("/purchases/:id/send", purchases.send);
+router.post("/purchases/:id/receive", purchases.receive);
 router.post("/purchases/:id/confirm", purchases.confirm);
+router.post("/purchases/:id/cancel", purchases.cancel);
 
 /* Recipes */
 router.get("/recipes/dashboard", recipes.dashboard);

@@ -431,25 +431,110 @@ export function playOrderAlertTone() {
   return beep();
 }
 
+const AUDIO_UNLOCK_KEY = "softpos.audio-unlocked";
+
+/** Call from a user gesture so browsers allow subsequent alert audio. */
+export function unlockNotificationAudio() {
+  if (typeof window === "undefined") return false;
+  try {
+    sessionStorage.setItem(AUDIO_UNLOCK_KEY, "1");
+  } catch {
+    /* ignore */
+  }
+
+  // Unlock speech synthesis under the same user gesture.
+  try {
+    if (window.speechSynthesis) {
+      window.speechSynthesis.getVoices?.();
+      const unlockUtterance = new window.SpeechSynthesisUtterance(" ");
+      unlockUtterance.volume = 0;
+      window.speechSynthesis.speak(unlockUtterance);
+      window.speechSynthesis.cancel();
+    }
+  } catch {
+    /* ignore */
+  }
+
+  const Ctx = window.AudioContext || window.webkitAudioContext;
+  if (!Ctx) return Boolean(window.speechSynthesis);
+  try {
+    const context = new Ctx();
+    const oscillator = context.createOscillator();
+    const gain = context.createGain();
+    gain.gain.value = 0.0001;
+    oscillator.connect(gain);
+    gain.connect(context.destination);
+    oscillator.start();
+    oscillator.stop(context.currentTime + 0.05);
+    void context.resume?.();
+    window.setTimeout(() => {
+      try {
+        context.close();
+      } catch {
+        /* ignore */
+      }
+    }, 120);
+    return true;
+  } catch {
+    return Boolean(window.speechSynthesis);
+  }
+}
+
+export function notificationAudioUnlocked() {
+  try {
+    return sessionStorage.getItem(AUDIO_UNLOCK_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+const WEBSITE_ORDER_PHRASE = "New Order on Websites";
+
+/** Spoken website-order alert. Prefer speech; fall back to a loud chime. */
 export function playWebsiteOrderAlert() {
   if (typeof window === "undefined") return false;
+
+  if (window.speechSynthesis) {
+    try {
+      // Avoid stacking identical utterances when the loop fires while still speaking.
+      if (window.speechSynthesis.speaking || window.speechSynthesis.pending) {
+        return true;
+      }
+      const utterance = new window.SpeechSynthesisUtterance(WEBSITE_ORDER_PHRASE);
+      utterance.rate = 0.95;
+      utterance.pitch = 1;
+      utterance.volume = 1;
+      const voices = window.speechSynthesis.getVoices?.() || [];
+      const preferred =
+        voices.find((voice) => /en[-_]?(US|GB|AU)/i.test(voice.lang) && /female|zira|samantha|google/i.test(voice.name)) ||
+        voices.find((voice) => /^en/i.test(voice.lang)) ||
+        null;
+      if (preferred) utterance.voice = preferred;
+      window.speechSynthesis.speak(utterance);
+      return true;
+    } catch {
+      /* fall through to tone */
+    }
+  }
+
   const Ctx = window.AudioContext || window.webkitAudioContext;
   if (!Ctx) return playOrderAlertTone();
   try {
     const context = new Ctx();
-    [784, 988, 1174].forEach((frequency, index) => {
+    void context.resume?.();
+    [880, 1174, 1396, 1174].forEach((frequency, index) => {
       const oscillator = context.createOscillator();
       const gain = context.createGain();
-      const start = context.currentTime + index * 0.22;
-      oscillator.type = "triangle";
+      const start = context.currentTime + index * 0.16;
+      oscillator.type = index % 2 === 0 ? "square" : "sawtooth";
       oscillator.frequency.value = frequency;
       gain.gain.setValueAtTime(0.0001, start);
-      gain.gain.exponentialRampToValueAtTime(0.18, start + 0.02);
-      gain.gain.exponentialRampToValueAtTime(0.0001, start + 0.18);
+      gain.gain.exponentialRampToValueAtTime(0.32, start + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.0001, start + 0.2);
       oscillator.connect(gain);
       gain.connect(context.destination);
       oscillator.start(start);
-      oscillator.stop(start + 0.2);
+      oscillator.stop(start + 0.22);
     });
     window.setTimeout(() => {
       try {
@@ -457,10 +542,19 @@ export function playWebsiteOrderAlert() {
       } catch {
         /* ignore */
       }
-    }, 900);
+    }, 1100);
     return true;
   } catch {
     return playOrderAlertTone();
+  }
+}
+
+export function stopWebsiteOrderAlert() {
+  if (typeof window === "undefined") return;
+  try {
+    window.speechSynthesis?.cancel?.();
+  } catch {
+    /* ignore */
   }
 }
 

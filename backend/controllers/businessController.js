@@ -17,7 +17,7 @@ const {
   isMaskedSecret,
 } = require("../services/srbService");
 
-const KEYS = ["business", "tax", "receipt", "security", "integrations"];
+const KEYS = ["business", "tax", "receipt", "security", "integrations", "website"];
 
 /** Base64 chars for a ~200 KB image (4/3 expansion plus the data-URL prefix). */
 const LOGO_MAX_CHARS = 274000;
@@ -166,6 +166,25 @@ const validators = {
         deliveryEnabled: body.deliveryEnabled === true,
         deliveryPartner: text(body.deliveryPartner, 80) ?? "",
         deliveryApiKey: text(body.deliveryApiKey, 200) ?? "",
+      },
+    };
+  },
+
+  website(body) {
+    const problems = [];
+    const deliveryFee = round2(toNumber(body.deliveryFee, 200));
+    if (!Number.isFinite(deliveryFee) || deliveryFee < 0) {
+      problems.push("Website delivery fee must be a non-negative number.");
+    }
+    if (deliveryFee > 100000) {
+      problems.push("Website delivery fee looks unrealistically high.");
+    }
+
+    return {
+      problems,
+      value: {
+        deliveryFee: Math.max(0, deliveryFee),
+        currency: text(body.currency, 8) || "PKR",
       },
     };
   },

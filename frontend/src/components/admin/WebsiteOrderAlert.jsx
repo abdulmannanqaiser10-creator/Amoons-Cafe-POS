@@ -1,12 +1,21 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { useNavigate } from "react-router-dom";
 
 import { companyApi, errorMessage, ordersApi, settingsApi } from "../../api/client";
 import { formatDateTime, formatMoney } from "../../utils/format";
-import { playWebsiteOrderAlert, printSaleBundle } from "../../utils/printer";
+import {
+  notificationAudioUnlocked,
+  playWebsiteOrderAlert,
+  printSaleBundle,
+  stopWebsiteOrderAlert,
+  unlockNotificationAudio,
+} from "../../utils/printer";
 import { printReceipt } from "../../utils/receipt";
 
-const POLL_MS = 5000;
+const POLL_MS = 4000;
+const ALERT_LOOP_MS = 4500;
 const SEEN_KEY = "softpos.website-order-seen";
+const PENDING_STATUSES = new Set(["Pending", "pending"]);
 
 function isWebsiteOrder(order) {
   return (
@@ -14,6 +23,10 @@ function isWebsiteOrder(order) {
     !order?.createdBy ||
     /website/i.test(order?.note || "")
   );
+}
+
+function isUnaccepted(order) {
+  return PENDING_STATUSES.has(String(order?.status || ""));
 }
 
 function loadSeen() {
@@ -43,17 +56,27 @@ function parseNoteLines(note = "") {
 
 /**
  * Admin-wide realtime website order watcher:
- * polls Web channel intake, plays an alert, and shows an action popup.
+ * polls Web channel intake, loops a loud alert until Accept/Reject,
+ * and shows an action popup.
  */
 export default function WebsiteOrderAlert() {
+  const navigate = useNavigate();
   const [queue, setQueue] = useState([]);
   const [active, setActive] = useState(null);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
+  const [audioReady, setAudioReady] = useState(() => notificationAudioUnlocked());
+  const [alertingIds, setAlertingIds] = useState(() => new Set());
   const knownRef = useRef(null);
   const profilesRef = useRef({ business: null, receipt: null, printer: null });
   const loadingDetailRef = useRef(false);
+  const alertingRef = useRef(new Set());
+
+  useEffect(() => {
+    alertingRef.current = alertingIds;
+    if (!alertingIds.size) stopWebsiteOrderAlert();
+  }, [alertingIds]);
 
   useEffect(() => {
     let activeLoad = true;
@@ -71,35 +94,77 @@ export default function WebsiteOrderAlert() {
     };
   }, []);
 
+  const stopAlertFor = useCallback((orderId) => {
+    const id = Number(orderId);
+    setAlertingIds((current) => {
+      if (!current.has(id)) return current;
+      const next = new Set(current);
+      next.delete(id);
+      return next;
+    });
+  }, []);
+
   const poll = useCallback(async () => {
     try {
       const result = await ordersApi.list({
         channel: "Web",
-        limit: 30,
+        limit: 40,
         offset: 0,
       });
       const rows = (result.orders || []).filter(isWebsiteOrder);
+      const pendingRows = rows.filter(isUnaccepted);
 
       if (!knownRef.current) {
         knownRef.current = loadSeen();
         rows.forEach((order) => knownRef.current.add(Number(order.id)));
-        // Also seed any older IDs already in session storage.
         saveSeen(knownRef.current);
+        // Resume alerts for any still-pending website orders after refresh.
+        if (pendingRows.length) {
+          setAlertingIds(new Set(pendingRows.map((order) => Number(order.id))));
+          setQueue((current) => {
+            const existing = new Set(current.map((row) => Number(row.id)));
+            const next = [...current];
+            pendingRows.forEach((order) => {
+              if (!existing.has(Number(order.id))) next.push(order);
+            });
+            return next;
+          });
+        }
         return;
       }
 
-      const fresh = rows
+      const fresh = pendingRows
         .filter((order) => !knownRef.current.has(Number(order.id)))
         .sort(
           (a, b) =>
             new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime()
         );
 
+      // Keep alerting set in sync with live pending website orders.
+      setAlertingIds((current) => {
+        const live = new Set(pendingRows.map((order) => Number(order.id)));
+        let changed = false;
+        const next = new Set(current);
+        for (const id of [...next]) {
+          if (!live.has(id)) {
+            next.delete(id);
+            changed = true;
+          }
+        }
+        for (const order of pendingRows) {
+          const id = Number(order.id);
+          if (!next.has(id)) {
+            next.add(id);
+            changed = true;
+          }
+        }
+        return changed ? next : current;
+      });
+
       if (!fresh.length) return;
 
       fresh.forEach((order) => knownRef.current.add(Number(order.id)));
       saveSeen(knownRef.current);
-      playWebsiteOrderAlert();
       setQueue((current) => {
         const existing = new Set(current.map((row) => Number(row.id)));
         const next = [...current];
@@ -118,6 +183,16 @@ export default function WebsiteOrderAlert() {
     const timer = window.setInterval(() => void poll(), POLL_MS);
     return () => window.clearInterval(timer);
   }, [poll]);
+
+  // Continuous alert while any unaccepted website order remains.
+  useEffect(() => {
+    if (!alertingIds.size || !audioReady) return undefined;
+    playWebsiteOrderAlert();
+    const timer = window.setInterval(() => {
+      if (alertingRef.current.size) playWebsiteOrderAlert();
+    }, ALERT_LOOP_MS);
+    return () => window.clearInterval(timer);
+  }, [alertingIds, audioReady]);
 
   useEffect(() => {
     if (active || !queue.length || loadingDetailRef.current) return;
@@ -171,12 +246,55 @@ export default function WebsiteOrderAlert() {
     }
   };
 
+  const acceptOrder = async () => {
+    if (!active || busy) return;
+    unlockNotificationAudio();
+    setAudioReady(true);
+    setBusy(true);
+    setError("");
+    try {
+      const updated = await ordersApi.updateStatus(active.id, "Preparing");
+      stopAlertFor(updated.id);
+      setNotice(`${updated.orderNumber} accepted.`);
+      window.setTimeout(() => {
+        setActive(null);
+        setNotice("");
+      }, 400);
+    } catch (problem) {
+      setError(errorMessage(problem, "Could not accept the order."));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const rejectOrder = async () => {
+    if (!active || busy) return;
+    unlockNotificationAudio();
+    setAudioReady(true);
+    setBusy(true);
+    setError("");
+    try {
+      const updated = await ordersApi.updateStatus(active.id, "Cancelled");
+      stopAlertFor(updated.id);
+      setNotice(`${updated.orderNumber} rejected.`);
+      window.setTimeout(() => {
+        setActive(null);
+        setNotice("");
+      }, 400);
+    } catch (problem) {
+      setError(errorMessage(problem, "Could not reject the order."));
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const completeOrder = async () => {
     if (!active || busy) return;
     setBusy(true);
     setError("");
     try {
       const updated = await ordersApi.updateStatus(active.id, "Completed");
+      stopAlertFor(updated.id);
       setNotice(`${updated.orderNumber} marked completed.`);
       window.setTimeout(() => {
         setActive(null);
@@ -191,16 +309,34 @@ export default function WebsiteOrderAlert() {
 
   const dismiss = () => {
     if (busy) return;
+    // Dismiss hides the modal but keeps the alert looping for unaccepted orders.
     setActive(null);
     setError("");
     setNotice("");
   };
 
-  if (!active) return null;
+  const enableAudio = () => {
+    unlockNotificationAudio();
+    setAudioReady(true);
+    if (alertingRef.current.size) playWebsiteOrderAlert();
+  };
+
+  if (!active && !alertingIds.size) return null;
+
+  if (!active) {
+    return (
+      <button type="button" className="woa-audio-chip" onClick={enableAudio}>
+        {audioReady
+          ? `${alertingIds.size} website order${alertingIds.size === 1 ? "" : "s"} waiting`
+          : "Enable order alert sound"}
+      </button>
+    );
+  }
 
   const items = active.items || [];
   const notes = parseNoteLines(active.note);
-  const waiting = queue.length;
+  const waiting = queue.length + Math.max(0, alertingIds.size - 1);
+  const canAccept = isUnaccepted(active);
 
   return (
     <div className="woa-overlay" role="presentation">
@@ -217,13 +353,19 @@ export default function WebsiteOrderAlert() {
             <h2>{active.orderNumber}</h2>
             <p className="woa-sub">
               {formatDateTime(active.createdAt)} · {active.channel} · {active.status}
-              {waiting ? ` · ${waiting} more waiting` : ""}
+              {waiting > 0 ? ` · ${waiting} more waiting` : ""}
             </p>
           </div>
           <button type="button" className="woa-close" onClick={dismiss} disabled={busy} aria-label="Dismiss">
             ×
           </button>
         </header>
+
+        {!audioReady ? (
+          <button type="button" className="woa-audio-banner" onClick={enableAudio}>
+            Tap to enable continuous alert sound
+          </button>
+        ) : null}
 
         <div className="woa-body">
           <section className="woa-meta" aria-label="Customer details">
@@ -236,6 +378,10 @@ export default function WebsiteOrderAlert() {
               <strong>{active.customerPhone || "—"}</strong>
             </div>
             <div>
+              <span>Order Type</span>
+              <strong>{active.channel || "Web"}</strong>
+            </div>
+            <div>
               <span>Payment</span>
               <strong>
                 {active.paymentMethod} · {active.paymentStatus}
@@ -244,6 +390,10 @@ export default function WebsiteOrderAlert() {
             <div>
               <span>Total</span>
               <strong className="woa-total">{formatMoney(active.total)}</strong>
+            </div>
+            <div>
+              <span>Order Time</span>
+              <strong>{formatDateTime(active.createdAt)}</strong>
             </div>
           </section>
 
@@ -323,27 +473,53 @@ export default function WebsiteOrderAlert() {
           <button
             type="button"
             className="woa-btn woa-btn--ghost"
+            onClick={() => {
+              const id = active.id;
+              setActive(null);
+              // Open POS Current Order form for this website order.
+              navigate("/home", { state: { editOrderId: id } });
+            }}
+            disabled={busy}
+          >
+            View Order
+          </button>
+          <button
+            type="button"
+            className="woa-btn woa-btn--ghost"
             onClick={() => runPrint("kitchen")}
             disabled={busy}
           >
             Print KOT
           </button>
-          <button
-            type="button"
-            className="woa-btn woa-btn--ghost"
-            onClick={() => runPrint("bill")}
-            disabled={busy}
-          >
-            Print Bill
-          </button>
-          <button
-            type="button"
-            className="woa-btn woa-btn--primary"
-            onClick={completeOrder}
-            disabled={busy || active.status === "Completed"}
-          >
-            {busy ? "Working…" : active.status === "Completed" ? "Completed" : "Order Completed"}
-          </button>
+          {canAccept ? (
+            <>
+              <button
+                type="button"
+                className="woa-btn woa-btn--danger"
+                onClick={rejectOrder}
+                disabled={busy}
+              >
+                {busy ? "Working…" : "Reject Order"}
+              </button>
+              <button
+                type="button"
+                className="woa-btn woa-btn--primary"
+                onClick={acceptOrder}
+                disabled={busy}
+              >
+                {busy ? "Working…" : "Accept Order"}
+              </button>
+            </>
+          ) : (
+            <button
+              type="button"
+              className="woa-btn woa-btn--primary"
+              onClick={completeOrder}
+              disabled={busy || active.status === "Completed"}
+            >
+              {busy ? "Working…" : active.status === "Completed" ? "Completed" : "Order Completed"}
+            </button>
+          )}
         </footer>
       </div>
     </div>

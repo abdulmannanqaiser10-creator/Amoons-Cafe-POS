@@ -43,6 +43,11 @@ import {
   listHeldOrders,
   removeHeldOrder,
 } from "../utils/heldOrders";
+import {
+  clearActiveTill,
+  loadActiveTill,
+  saveActiveTill,
+} from "../utils/activeTill";
 import "./Home.css";
 
 const TABLE_OPTIONS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12];
@@ -314,28 +319,53 @@ function Home() {
     reload,
   } = useMenu();
 
-  const [cart, setCart] = useState([]);
+  const bootTill = useRef(null);
+  if (bootTill.current === null) {
+    // Restore once during mount so navigation away from the till never loses
+    // an in-progress Dine-In cart before React state is ready.
+    bootTill.current = loadActiveTill();
+  }
+  const initialTill = bootTill.current;
+
+  const [cart, setCart] = useState(() =>
+    Array.isArray(initialTill?.cart) ? initialTill.cart : []
+  );
   const [activeCategory, setActiveCategory] = useState("All");
   const [search, setSearch] = useState("");
-  const [orderOpen, setOrderOpen] = useState(false);
+  const [orderOpen, setOrderOpen] = useState(() => Boolean(initialTill?.cart?.length));
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [showNavBar, setShowNavBar] = useState(
     () => getDisplayPreferences().showNavigationBar !== false
   );
   const [leaving, setLeaving] = useState(false);
   const [toast, setToast] = useState("");
-  const [editingOrder, setEditingOrder] = useState(null);
+  const [editingOrder, setEditingOrder] = useState(() =>
+    initialTill?.editingOrderId
+      ? {
+          id: initialTill.editingOrderId,
+          orderNumber: initialTill.editingOrderNumber || "",
+        }
+      : null
+  );
   const [pendingProduct, setPendingProduct] = useState(null);
   const [typeStep, setTypeStep] = useState(null); // null | "type" | "table"
   const [heldOrders, setHeldOrders] = useState(() => listHeldOrders());
   const [heldOpen, setHeldOpen] = useState(false);
-  const [typeLocked, setTypeLocked] = useState(false);
+  const [typeLocked, setTypeLocked] = useState(() =>
+    Boolean(initialTill?.typeLocked || initialTill?.form?.channel)
+  );
 
-  const [orderForm, setOrderForm] = useState(emptyOrderForm);
+  const [orderForm, setOrderForm] = useState(() => ({
+    ...emptyOrderForm,
+    ...(initialTill?.form || {}),
+  }));
   const [orderErrors, setOrderErrors] = useState({});
   const [saving, setSaving] = useState(false);
   const searchInputRef = useRef(null);
   const editLoadRef = useRef(null);
+  const draftSyncRef = useRef({ busy: false, queued: false, lastKey: "" });
+  const editingOrderRef = useRef(null);
+  const tillHydrated = useRef(true);
 
   // Header identity: who is signed in, whether a shift is running, and the
   // wall clock. All three come from the same endpoints the other screens use.
@@ -413,6 +443,27 @@ function Home() {
   useEffect(() => {
     loadPrinterSettings();
   }, []);
+
+  useEffect(() => {
+    editingOrderRef.current = editingOrder;
+  }, [editingOrder]);
+
+  // Persist the active till locally whenever the cart/form changes.
+  useEffect(() => {
+    if (!tillHydrated.current) return;
+    if (location.state?.editOrderId) return;
+    if (!cart.length) {
+      if (!editingOrder?.id) clearActiveTill();
+      return;
+    }
+    saveActiveTill({
+      cart,
+      form: orderForm,
+      typeLocked,
+      editingOrderId: editingOrder?.id || null,
+      editingOrderNumber: editingOrder?.orderNumber || "",
+    });
+  }, [cart, orderForm, typeLocked, editingOrder, location.state?.editOrderId]);
 
   useEffect(() => {
     if (!orderOpen && !sidebarOpen) return undefined;
@@ -686,6 +737,8 @@ function Home() {
   };
 
   const startNewOrder = () => {
+    clearActiveTill();
+    draftSyncRef.current = { busy: false, queued: false, lastKey: "" };
     setCart([]);
     resetOrderForm();
     setEditingOrder(null);
@@ -763,19 +816,22 @@ function Home() {
             })
             .filter(Boolean)
         );
+        const paymentMethod = ["Cash", "Card", "Bank Transfer"].includes(
+          order.paymentMethod
+        )
+          ? order.paymentMethod
+          : "Cash";
         setOrderForm({
           ...emptyOrderForm,
           customerName: order.customerName || "",
           customerPhone: order.customerPhone || "",
           channel: order.channel || "Dine-In",
           tableNumber: order.tableNumber || null,
-          paymentMethod:
-            order.paymentMethod === "Card" || order.paymentMethod === "Cash"
-              ? order.paymentMethod
-              : "Cash",
+          paymentMethod,
           riderName: order.riderName || "",
           riderPhone: order.riderPhone || "",
           deliveryAddress: order.deliveryAddress || "",
+          note: order.note || "",
           discountEnabled: Number(order.discountAmount) > 0,
           discountType:
             order.discountType === "percentage" ? "percentage" : "fixed",
@@ -787,11 +843,12 @@ function Home() {
             order.discountType === "percentage"
               ? Number(order.discountPercent || order.discountPercentage) || 0
               : 0,
+          redeemPoints: Number(order.redeemPoints) || 0,
         });
         setTypeLocked(true);
         setOrderErrors({});
         setOrderOpen(true);
-        showToast(`Editing ${order.orderNumber}`);
+        showToast(`Opened ${order.orderNumber} in Current Order`);
         navigate(location.pathname, { replace: true, state: {} });
       } catch (error) {
         if (!cancelled) {
@@ -909,6 +966,85 @@ function Home() {
       payload,
     };
   };
+
+  /**
+   * Persist the open till as a Pending order so Order Management always sees
+   * Dine-In / Takeaway / Delivery drafts (idempotent create-or-update).
+   */
+  const flushDraftToServer = useCallback(async () => {
+    if (!typeLocked || !orderForm.channel || cart.length === 0) return null;
+    if (orderForm.channel === "Dine-In" && !orderForm.tableNumber) return null;
+
+    const prepared = prepareOrderCheckout();
+    // Only block on hard cart/channel issues — ignore optional field noise for drafts.
+    const hardKeys = ["items", "channel", "tableNumber", "deliveryAddress"];
+    const hardProblems = Object.fromEntries(
+      Object.entries(prepared.problems).filter(([key]) => hardKeys.includes(key))
+    );
+    if (Object.keys(hardProblems).length > 0) return null;
+
+    const draftPayload = {
+      ...prepared.payload,
+      amountPaid: 0,
+    };
+
+    const syncKey = JSON.stringify({
+      id: editingOrderRef.current?.id || null,
+      items: draftPayload.items,
+      channel: draftPayload.channel,
+      tableNumber: draftPayload.tableNumber,
+      paymentMethod: draftPayload.paymentMethod,
+      discountAmount: draftPayload.discountAmount,
+    });
+    if (draftSyncRef.current.lastKey === syncKey && editingOrderRef.current?.id) {
+      return editingOrderRef.current;
+    }
+
+    if (draftSyncRef.current.busy) {
+      draftSyncRef.current.queued = true;
+      return editingOrderRef.current;
+    }
+
+    draftSyncRef.current.busy = true;
+    try {
+      const currentId = editingOrderRef.current?.id;
+      const order = currentId
+        ? await ordersApi.update(currentId, draftPayload)
+        : await ordersApi.create(draftPayload);
+      editingOrderRef.current = order;
+      setEditingOrder(order);
+      draftSyncRef.current.lastKey = syncKey;
+      saveActiveTill({
+        cart,
+        form: orderForm,
+        typeLocked: true,
+        editingOrderId: order.id,
+        editingOrderNumber: order.orderNumber || "",
+      });
+      return order;
+    } catch (problem) {
+      console.warn("Draft order sync failed:", errorMessage(problem));
+      return null;
+    } finally {
+      draftSyncRef.current.busy = false;
+      if (draftSyncRef.current.queued) {
+        draftSyncRef.current.queued = false;
+        void flushDraftToServer();
+      }
+    }
+  // prepareOrderCheckout closes over latest cart/form/tax — intentional.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [cart, orderForm, typeLocked, tax]);
+
+  // Auto-sync drafts shortly after cart/type changes so OM never loses them.
+  useEffect(() => {
+    if (!typeLocked || !orderForm.channel || cart.length === 0) return undefined;
+    if (orderForm.channel === "Dine-In" && !orderForm.tableNumber) return undefined;
+    const timer = window.setTimeout(() => {
+      void flushDraftToServer();
+    }, 450);
+    return () => window.clearTimeout(timer);
+  }, [cart, orderForm, typeLocked, flushDraftToServer]);
 
   const syncCartFromOrder = (order) => {
     if (!order?.items?.length) return;
@@ -1204,7 +1340,7 @@ function Home() {
     }
   };
 
-  const handleNav = (item) => {
+  const handleNav = async (item) => {
     setSidebarOpen(false);
 
     if (item.id === "new") {
@@ -1219,7 +1355,13 @@ function Home() {
     }
 
     const route = navRoutes[item.id];
-    if (route) navigate(route);
+    if (!route) return;
+
+    // Flush the open till before leaving so Order Management shows it.
+    if (item.id === "orders" && cart.length > 0 && typeLocked) {
+      await flushDraftToServer();
+    }
+    navigate(route);
   };
 
   const openCurrentOrder = () => {

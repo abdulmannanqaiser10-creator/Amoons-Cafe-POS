@@ -7,6 +7,15 @@ const {
   text,
 } = require("../helpers/http");
 
+const SUPPLIER_SELECT = `
+  id, name, contact_name AS "contactName", phone, email, address, notes,
+  payment_terms AS "paymentTerms",
+  items_supplied AS "itemsSupplied",
+  is_active AS "isActive",
+  created_at AS "createdAt",
+  updated_at AS "updatedAt"
+`;
+
 exports.list = async (req, res) => {
   try {
     const params = [];
@@ -20,8 +29,7 @@ exports.list = async (req, res) => {
     }
 
     const result = await db.query(
-      `SELECT id, name, contact_name AS "contactName", phone, email, address, notes,
-              is_active AS "isActive", created_at AS "createdAt", updated_at AS "updatedAt"
+      `SELECT ${SUPPLIER_SELECT}
          FROM suppliers
         ${where.length ? `WHERE ${where.join(" AND ")}` : ""}
         ORDER BY name`,
@@ -39,10 +47,10 @@ exports.create = async (req, res) => {
     if (!name) return badRequest(res, "Supplier name is required.");
 
     const result = await db.query(
-      `INSERT INTO suppliers (name, contact_name, phone, email, address, notes)
-       VALUES ($1,$2,$3,$4,$5,$6)
-       RETURNING id, name, contact_name AS "contactName", phone, email, address, notes,
-                 is_active AS "isActive", created_at AS "createdAt"`,
+      `INSERT INTO suppliers
+         (name, contact_name, phone, email, address, notes, payment_terms, items_supplied)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
+       RETURNING ${SUPPLIER_SELECT}`,
       [
         name,
         text(req.body?.contactName, 120),
@@ -50,6 +58,8 @@ exports.create = async (req, res) => {
         text(req.body?.email, 160),
         text(req.body?.address, 400),
         text(req.body?.notes, 500),
+        text(req.body?.paymentTerms, 120),
+        text(req.body?.itemsSupplied, 800),
       ]
     );
     res.status(201).json({ message: "Supplier created", supplier: result.rows[0] });
@@ -77,11 +87,12 @@ exports.update = async (req, res) => {
               email = $4,
               address = $5,
               notes = $6,
-              is_active = $7,
+              payment_terms = $7,
+              items_supplied = $8,
+              is_active = $9,
               updated_at = now()
-        WHERE id = $8
-        RETURNING id, name, contact_name AS "contactName", phone, email, address, notes,
-                  is_active AS "isActive", created_at AS "createdAt", updated_at AS "updatedAt"`,
+        WHERE id = $10
+        RETURNING ${SUPPLIER_SELECT}`,
       [
         name,
         text(req.body?.contactName, 120),
@@ -89,6 +100,8 @@ exports.update = async (req, res) => {
         text(req.body?.email, 160),
         text(req.body?.address, 400),
         text(req.body?.notes, 500),
+        text(req.body?.paymentTerms, 120),
+        text(req.body?.itemsSupplied, 800),
         req.body?.isActive !== false,
         id,
       ]

@@ -199,7 +199,12 @@ export const adminApi = {
     list: (params) => api.get("/admin/purchases", { params }).then((r) => r.data),
     get: (id) => api.get(`/admin/purchases/${id}`).then((r) => r.data),
     create: (payload) => api.post("/admin/purchases", payload).then((r) => r.data),
+    update: (id, payload) =>
+      api.put(`/admin/purchases/${id}`, payload).then((r) => r.data),
     confirm: (id) => api.post(`/admin/purchases/${id}/confirm`).then((r) => r.data),
+    receive: (id) => api.post(`/admin/purchases/${id}/receive`).then((r) => r.data),
+    send: (id) => api.post(`/admin/purchases/${id}/send`).then((r) => r.data),
+    cancel: (id) => api.post(`/admin/purchases/${id}/cancel`).then((r) => r.data),
   },
   recipes: {
     dashboard: () => api.get("/admin/recipes/dashboard").then((r) => r.data),

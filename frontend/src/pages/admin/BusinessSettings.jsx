@@ -23,6 +23,7 @@ import {
 const SECTIONS = [
   { id: "business", label: "Business" },
   { id: "tax", label: "Tax & Currency" },
+  { id: "website", label: "Website" },
   { id: "receipt", label: "Receipts" },
   { id: "security", label: "Security" },
 ];
@@ -97,7 +98,7 @@ function BusinessSettings({ onChanged }) {
       const result = await companyApi.save(active, settings[active]);
       setSettings((current) => ({ ...current, [active]: result[active] }));
       const refreshed =
-        ["business", "tax", "receipt"].includes(active) && onChanged
+        ["business", "tax", "receipt", "website"].includes(active) && onChanged
           ? await onChanged()
           : true;
       notify(
@@ -138,7 +139,9 @@ function BusinessSettings({ onChanged }) {
     }
   };
 
-  const current = settings?.[active];
+  const current =
+    settings?.[active] ||
+    (active === "website" ? { deliveryFee: 200, currency: "PKR" } : {});
 
   /** Reads a chosen image into the inline data URL the API stores. */
   const pickLogo = (event) => {
@@ -345,6 +348,44 @@ function BusinessSettings({ onChanged }) {
             <AdField label="Rate (%)" hint="Enter a rate from 0 to 100.">
               <input className={INPUT_CLASS} type="number" min="0" max="100" step="0.01" value={current.rate} onChange={(event) => update(active, "rate", Number(event.target.value))} disabled={!current.enabled} />
             </AdField>
+          </div>
+        </AdPanel>
+      ) : null}
+
+      {active === "website" ? (
+        <AdPanel
+          title="Website Delivery Fee"
+          sub="Single source of truth for website cart, checkout, and order totals. Changes apply immediately — no website rebuild needed."
+        >
+          <div className="ad-form">
+            <AdField
+              label="Delivery Fee (PKR)"
+              hint="Used for Delivery fulfillment on the public website. Must be zero or greater."
+            >
+              <input
+                className={INPUT_CLASS}
+                type="number"
+                min="0"
+                max="100000"
+                step="1"
+                value={current.deliveryFee ?? 200}
+                onChange={(event) =>
+                  update(active, "deliveryFee", Number(event.target.value))
+                }
+              />
+            </AdField>
+            <AdField label="Currency label">
+              <input
+                className={INPUT_CLASS}
+                maxLength="8"
+                value={current.currency || "PKR"}
+                onChange={(event) => update(active, "currency", event.target.value)}
+              />
+            </AdField>
+            <p className="om-hint">
+              Website clients should fetch <code>/api/website/config</code> for the live fee.
+              Soft-POS also enforces this fee when saving website orders.
+            </p>
           </div>
         </AdPanel>
       ) : null}

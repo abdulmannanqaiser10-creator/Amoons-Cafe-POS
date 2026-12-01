@@ -36,7 +36,7 @@ import {
 } from "../../components/Icons";
 
 const DAY_MS = 86400000;
-const CHART_COLORS = ["#800f3f", "#5b91b5", "#590025", "#eaf4fa", "#3994c5", "#f7eaf0", "#81747d", "#198754"];
+const CHART_COLORS = ["#6D1A36", "#A9D6F5", "#5BA8DB", "#C9A227", "#2A9D8F", "#D4848C", "#8E2A4C", "#4A0F24"];
 
 const PRESETS = [
   { key: "week", label: "Last 7 Days", days: 6 },
@@ -401,8 +401,8 @@ function Dashboard() {
                   <AreaChart data={data.days}>
                     <defs>
                       <linearGradient id="salesFill" x1="0" y1="0" x2="0" y2="1">
-                        <stop offset="0%" stopColor="#7a1238" stopOpacity={0.28} />
-                        <stop offset="100%" stopColor="#7a1238" stopOpacity={0.02} />
+                        <stop offset="0%" stopColor={CHART_COLORS[0]} stopOpacity={0.28} />
+                        <stop offset="100%" stopColor={CHART_COLORS[0]} stopOpacity={0.02} />
                       </linearGradient>
                     </defs>
                     <CartesianGrid strokeDasharray="3 3" stroke="#e8e2dd" />
@@ -413,7 +413,7 @@ function Dashboard() {
                       type="monotone"
                       dataKey="sales"
                       name="Sales"
-                      stroke="#7a1238"
+                      stroke={CHART_COLORS[0]}
                       fill="url(#salesFill)"
                       strokeWidth={2.5}
                     />
@@ -461,9 +461,9 @@ function Dashboard() {
                       <YAxis tick={{ fill: "#6d5863", fontSize: 12 }} />
                       <Tooltip />
                       <Legend />
-                      <Line type="monotone" dataKey="stockIn" name="Stock In" stroke="#5b9fc4" strokeWidth={2.5} />
-                      <Line type="monotone" dataKey="stockOut" name="Stock Out" stroke="#7a1238" strokeWidth={2.5} />
-                      <Line type="monotone" dataKey="consumption" name="Consumption" stroke="#2f6f92" strokeWidth={2.5} />
+                      <Line type="monotone" dataKey="stockIn" name="Stock In" stroke={CHART_COLORS[2]} strokeWidth={2.5} />
+                      <Line type="monotone" dataKey="stockOut" name="Stock Out" stroke={CHART_COLORS[0]} strokeWidth={2.5} />
+                      <Line type="monotone" dataKey="consumption" name="Consumption" stroke={CHART_COLORS[4]} strokeWidth={2.5} />
                     </LineChart>
                   </ResponsiveContainer>
                 )}
@@ -486,7 +486,7 @@ function Dashboard() {
                         tick={{ fill: "#6d5863", fontSize: 11 }}
                       />
                       <Tooltip />
-                      <Bar dataKey="quantity" name="Qty used" fill="#5b9fc4" radius={[0, 8, 8, 0]} />
+                      <Bar dataKey="quantity" name="Qty used" fill={CHART_COLORS[1]} radius={[0, 8, 8, 0]} />
                     </BarChart>
                   </ResponsiveContainer>
                 )}
