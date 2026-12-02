@@ -36,7 +36,7 @@ import {
 } from "../../components/Icons";
 
 const DAY_MS = 86400000;
-const CHART_COLORS = ["#6D1A36", "#A9D6F5", "#5BA8DB", "#C9A227", "#2A9D8F", "#D4848C", "#8E2A4C", "#4A0F24"];
+const CHART_HEX = ["#7B1E3A", "#DCEBFA", "#4A90D9", "#C9A24B", "#2FA39A", "#D9657F", "#9A2A4A", "#5A1229"];
 
 const PRESETS = [
   { key: "week", label: "Last 7 Days", days: 6 },
@@ -112,9 +112,13 @@ function moneyTip({ active, payload, label }) {
     <div className="ad-chart-tip">
       <strong>{label}</strong>
       {payload.map((entry) => (
-        <div key={entry.dataKey}>
+        <div key={entry.dataKey || entry.name}>
           {entry.name}:{" "}
-          {entry.dataKey === "orders" || entry.dataKey === "count"
+          {entry.dataKey === "orders" ||
+          entry.dataKey === "count" ||
+          entry.dataKey === "quantity" ||
+          entry.dataKey === "onHand" ||
+          entry.dataKey === "minStock"
             ? formatNumber(entry.value)
             : formatMoney(entry.value)}
         </div>
@@ -150,6 +154,22 @@ function Dashboard() {
     const products = catalogue.products || [];
     const invSummary = inventory?.summary || {};
     const alerts = inventory?.alerts || [];
+    const recipeCosting = inventory?.recipeCosting || [];
+    const topConsumption = (inventory?.topConsumption || []).map((row) => ({
+      name: row.name,
+      quantity: Number(row.quantity) || 0,
+      cost: Number(row.cost) || 0,
+      unit: row.unit,
+    }));
+
+    const revenue = Number(period.summary?.sales) || 0;
+    const cogs = topConsumption.reduce((sum, row) => sum + (Number(row.cost) || 0), 0);
+    const recipeCost = recipeCosting.reduce(
+      (sum, row) => sum + (Number(row.estimatedCost) || 0),
+      0
+    );
+    const cost = cogs > 0 ? cogs : recipeCost;
+    const profit = revenue - cost;
 
     const attention = [
       ...alerts.slice(0, 8).map((item) => ({
@@ -159,7 +179,7 @@ function Dashboard() {
             ? `${item.name} is out of stock`
             : `${item.name} is low (${item.quantity} ${item.unit})`,
         text: "Restock before completed orders fail deduction.",
-        to: "/admin/inventory",
+        to: "/admin/inventory?tab=alerts",
         Glyph: AlertIcon,
       })),
       ...products
@@ -185,24 +205,30 @@ function Dashboard() {
       inventory,
       invSummary,
       recipes: recipes?.summary || {},
-      recipeCosting: inventory?.recipeCosting || [],
-      byCategory: (inventory?.byCategory || []).map((row) => ({
-        name: row.name,
-        value: Number(row.value) || 0,
-        count: Number(row.count) || 0,
+      recipeCosting,
+      byChannel: (period.byChannel || []).map((row) => ({
+        name: row.key || "Other",
+        value: Number(row.orders) || 0,
+        sales: Number(row.sales) || 0,
       })),
-      monthly: (inventory?.monthly || []).map((row) => ({
-        month: row.month,
-        stockIn: Number(row.stockIn) || 0,
-        stockOut: Number(row.stockOut) || 0,
-        consumption: Number(row.consumption) || 0,
-      })),
-      topConsumption: (inventory?.topConsumption || []).map((row) => ({
+      topProducts: (period.topProducts || []).slice(0, 8).map((row) => ({
         name: row.name,
         quantity: Number(row.quantity) || 0,
-        cost: Number(row.cost) || 0,
-        unit: row.unit,
+        revenue: Number(row.revenue) || 0,
       })),
+      profitSeries: [
+        { label: "Revenue", value: revenue, fill: CHART_HEX[0] },
+        { label: "Cost", value: cost, fill: CHART_HEX[3] },
+        { label: "Profit", value: profit, fill: CHART_HEX[4] },
+      ],
+      profitTotals: { revenue, cost, profit },
+      lowStock: alerts.slice(0, 8).map((row) => ({
+        name: row.name,
+        onHand: Number(row.quantity) || 0,
+        minStock: Number(row.minStock) || 0,
+        level: row.level,
+      })),
+      topConsumption,
     };
   }, [range]);
 
@@ -236,20 +262,20 @@ function Dashboard() {
           tone: "sky",
         },
         {
+          key: "profit",
+          label: "Est. Profit",
+          value: formatMoney(data.profitTotals.profit),
+          change: null,
+          Glyph: TrendingIcon,
+          tone: "teal",
+        },
+        {
           key: "customers",
           label: "Loyalty Members",
           value: formatNumber(data.customers),
           change: null,
           Glyph: UserIcon,
           tone: "pink",
-        },
-        {
-          key: "menu",
-          label: "Menu Items",
-          value: formatNumber(data.products.length),
-          change: 0,
-          Glyph: CutleryIcon,
-          tone: "sky",
         },
       ]
     : [];
@@ -283,20 +309,6 @@ function Dashboard() {
           value: formatNumber(data.invSummary.outOfStockItems || 0),
           tone: "rose",
           Glyph: AlertIcon,
-        },
-        {
-          key: "recipes",
-          label: "Active Recipes",
-          value: formatNumber(data.invSummary.activeRecipes || data.recipes.activeRecipes || 0),
-          tone: "pink",
-          Glyph: CutleryIcon,
-        },
-        {
-          key: "consumption",
-          label: "Consumption (qty)",
-          value: formatNumber(data.invSummary.consumption || 0),
-          tone: "sky",
-          Glyph: TrendingIcon,
         },
       ]
     : [];
@@ -357,7 +369,7 @@ function Dashboard() {
                 <span className="ad-kpi-label">{label}</span>
                 <strong className="ad-kpi-value">{value}</strong>
                 {change == null ? (
-                  <span className="ad-kpi-trend ad-kpi-trend--muted">Active members</span>
+                  <span className="ad-kpi-trend ad-kpi-trend--muted">From live database</span>
                 ) : (
                   <span
                     className={`ad-kpi-trend${
@@ -388,8 +400,8 @@ function Dashboard() {
 
           <div className="ad-dash-grid ad-dash-grid--charts">
             <AdPanel
-              title="Sales Overview"
-              sub="Net of cancellations · live order totals"
+              title="Sales Trend"
+              sub="Daily revenue · gradient area chart"
               actions={
                 <Link className="ad-panel-link" to="/admin/reports">
                   Full reports →
@@ -401,44 +413,60 @@ function Dashboard() {
                   <AreaChart data={data.days}>
                     <defs>
                       <linearGradient id="salesFill" x1="0" y1="0" x2="0" y2="1">
-                        <stop offset="0%" stopColor={CHART_COLORS[0]} stopOpacity={0.28} />
-                        <stop offset="100%" stopColor={CHART_COLORS[0]} stopOpacity={0.02} />
+                        <stop offset="0%" stopColor={CHART_HEX[0]} stopOpacity={0.35} />
+                        <stop offset="100%" stopColor={CHART_HEX[0]} stopOpacity={0.02} />
+                      </linearGradient>
+                      <linearGradient id="ordersStroke" x1="0" y1="0" x2="1" y2="0">
+                        <stop offset="0%" stopColor={CHART_HEX[2]} />
+                        <stop offset="100%" stopColor={CHART_HEX[1]} />
                       </linearGradient>
                     </defs>
-                    <CartesianGrid strokeDasharray="3 3" stroke="#e8e2dd" />
-                    <XAxis dataKey="label" tick={{ fill: "#7a6670", fontSize: 12 }} />
-                    <YAxis tick={{ fill: "#7a6670", fontSize: 12 }} />
+                    <CartesianGrid strokeDasharray="3 3" stroke="var(--ad-line)" />
+                    <XAxis dataKey="label" tick={{ fill: "#6B6B6B", fontSize: 12 }} />
+                    <YAxis tick={{ fill: "#6B6B6B", fontSize: 12 }} />
                     <Tooltip content={moneyTip} />
+                    <Legend />
                     <Area
                       type="monotone"
                       dataKey="sales"
                       name="Sales"
-                      stroke={CHART_COLORS[0]}
+                      stroke={CHART_HEX[0]}
                       fill="url(#salesFill)"
-                      strokeWidth={2.5}
+                      strokeWidth={2.6}
+                      animationDuration={900}
+                    />
+                    <Area
+                      type="monotone"
+                      dataKey="orders"
+                      name="Orders"
+                      stroke={CHART_HEX[2]}
+                      fill="transparent"
+                      strokeWidth={2}
+                      animationDuration={900}
                     />
                   </AreaChart>
                 </ResponsiveContainer>
               </div>
             </AdPanel>
 
-            <AdPanel title="Inventory by Category" sub="Valuation at purchase cost">
+            <AdPanel title="Orders by Type" sub="Channel mix from live orders">
               <div className="ad-chart-box">
-                {data.byCategory.length === 0 ? (
-                  <p className="ad-blank">Add ingredients to see category valuation.</p>
+                {data.byChannel.length === 0 ? (
+                  <p className="ad-blank">No orders in this range yet.</p>
                 ) : (
                   <ResponsiveContainer width="100%" height={280}>
                     <PieChart>
                       <Pie
-                        data={data.byCategory}
+                        data={data.byChannel}
                         dataKey="value"
                         nameKey="name"
                         innerRadius={58}
                         outerRadius={95}
-                        paddingAngle={2}
+                        paddingAngle={3}
+                        animationDuration={800}
                       >
-                        {data.byCategory.map((entry, index) => (
-                          <Cell key={entry.name} fill={CHART_COLORS[index % CHART_COLORS.length]} />
+                        {data.byChannel.map((entry, index) => (
+                          <Cell key={entry.name} fill={CHART_HEX[index % CHART_HEX.length]} />
                         ))}
                       </Pie>
                       <Tooltip content={moneyTip} />
@@ -449,44 +477,111 @@ function Dashboard() {
               </div>
             </AdPanel>
 
-            <AdPanel title="Monthly Stock Trends" sub="Stock in, stock out, and consumption">
+            <AdPanel title="Orders Line" sub="Daily order volume">
               <div className="ad-chart-box">
-                {data.monthly.length === 0 ? (
-                  <p className="ad-blank">No stock movements yet this period.</p>
+                <ResponsiveContainer width="100%" height={280}>
+                  <LineChart data={data.days}>
+                    <CartesianGrid strokeDasharray="3 3" stroke="var(--ad-line)" />
+                    <XAxis dataKey="label" tick={{ fill: "#6B6B6B", fontSize: 12 }} />
+                    <YAxis allowDecimals={false} tick={{ fill: "#6B6B6B", fontSize: 12 }} />
+                    <Tooltip content={moneyTip} />
+                    <Legend />
+                    <Line
+                      type="monotone"
+                      dataKey="orders"
+                      name="Orders"
+                      stroke={CHART_HEX[2]}
+                      strokeWidth={2.8}
+                      dot={{ r: 3, fill: CHART_HEX[0] }}
+                      activeDot={{ r: 5 }}
+                      animationDuration={900}
+                    />
+                  </LineChart>
+                </ResponsiveContainer>
+              </div>
+            </AdPanel>
+
+            <AdPanel title="Top Selling Items" sub="Quantity sold from order lines">
+              <div className="ad-chart-box">
+                {data.topProducts.length === 0 ? (
+                  <p className="ad-blank">No product sales in this range.</p>
                 ) : (
                   <ResponsiveContainer width="100%" height={280}>
-                    <LineChart data={data.monthly}>
-                      <CartesianGrid strokeDasharray="3 3" stroke="#eadfe4" />
-                      <XAxis dataKey="month" tick={{ fill: "#6d5863", fontSize: 12 }} />
-                      <YAxis tick={{ fill: "#6d5863", fontSize: 12 }} />
-                      <Tooltip />
-                      <Legend />
-                      <Line type="monotone" dataKey="stockIn" name="Stock In" stroke={CHART_COLORS[2]} strokeWidth={2.5} />
-                      <Line type="monotone" dataKey="stockOut" name="Stock Out" stroke={CHART_COLORS[0]} strokeWidth={2.5} />
-                      <Line type="monotone" dataKey="consumption" name="Consumption" stroke={CHART_COLORS[4]} strokeWidth={2.5} />
-                    </LineChart>
+                    <BarChart data={data.topProducts} layout="vertical" margin={{ left: 16 }}>
+                      <CartesianGrid strokeDasharray="3 3" stroke="var(--ad-line)" />
+                      <XAxis type="number" tick={{ fill: "#6B6B6B", fontSize: 12 }} />
+                      <YAxis
+                        type="category"
+                        dataKey="name"
+                        width={108}
+                        tick={{ fill: "#6B6B6B", fontSize: 11 }}
+                      />
+                      <Tooltip content={moneyTip} />
+                      <Bar
+                        dataKey="quantity"
+                        name="Qty sold"
+                        fill={CHART_HEX[2]}
+                        radius={[0, 10, 10, 0]}
+                        animationDuration={850}
+                      >
+                        {data.topProducts.map((entry, index) => (
+                          <Cell key={entry.name} fill={CHART_HEX[index % CHART_HEX.length]} />
+                        ))}
+                      </Bar>
+                    </BarChart>
                   </ResponsiveContainer>
                 )}
               </div>
             </AdPanel>
 
-            <AdPanel title="Top Ingredient Consumption" sub="From completed-order deductions">
+            <AdPanel
+              title="Revenue vs Cost vs Profit"
+              sub="Revenue from orders · cost from recipe consumption / costing"
+            >
               <div className="ad-chart-box">
-                {data.topConsumption.length === 0 ? (
-                  <p className="ad-blank">Complete orders with recipes to populate consumption.</p>
+                <ResponsiveContainer width="100%" height={280}>
+                  <BarChart data={data.profitSeries}>
+                    <CartesianGrid strokeDasharray="3 3" stroke="var(--ad-line)" />
+                    <XAxis dataKey="label" tick={{ fill: "#6B6B6B", fontSize: 12 }} />
+                    <YAxis tick={{ fill: "#6B6B6B", fontSize: 12 }} />
+                    <Tooltip content={moneyTip} />
+                    <Bar dataKey="value" name="Amount" radius={[12, 12, 0, 0]} animationDuration={900}>
+                      {data.profitSeries.map((entry) => (
+                        <Cell key={entry.label} fill={entry.fill} />
+                      ))}
+                    </Bar>
+                  </BarChart>
+                </ResponsiveContainer>
+                <p className="ad-chart-footnote">
+                  Revenue {formatMoney(data.profitTotals.revenue)} · Cost{" "}
+                  {formatMoney(data.profitTotals.cost)} · Profit{" "}
+                  {formatMoney(data.profitTotals.profit)}
+                </p>
+              </div>
+            </AdPanel>
+
+            <AdPanel
+              title="Low Stock Overview"
+              sub="On-hand vs minimum level"
+              actions={
+                <Link className="ad-panel-link" to="/admin/inventory?tab=alerts">
+                  Open alerts →
+                </Link>
+              }
+            >
+              <div className="ad-chart-box">
+                {data.lowStock.length === 0 ? (
+                  <p className="ad-blank">No low-stock ingredients right now.</p>
                 ) : (
                   <ResponsiveContainer width="100%" height={280}>
-                    <BarChart data={data.topConsumption} layout="vertical" margin={{ left: 24 }}>
-                      <CartesianGrid strokeDasharray="3 3" stroke="#eadfe4" />
-                      <XAxis type="number" tick={{ fill: "#6d5863", fontSize: 12 }} />
-                      <YAxis
-                        type="category"
-                        dataKey="name"
-                        width={100}
-                        tick={{ fill: "#6d5863", fontSize: 11 }}
-                      />
-                      <Tooltip />
-                      <Bar dataKey="quantity" name="Qty used" fill={CHART_COLORS[1]} radius={[0, 8, 8, 0]} />
+                    <BarChart data={data.lowStock}>
+                      <CartesianGrid strokeDasharray="3 3" stroke="var(--ad-line)" />
+                      <XAxis dataKey="name" tick={{ fill: "#6B6B6B", fontSize: 11 }} interval={0} angle={-18} textAnchor="end" height={64} />
+                      <YAxis tick={{ fill: "#6B6B6B", fontSize: 12 }} />
+                      <Tooltip content={moneyTip} />
+                      <Legend />
+                      <Bar dataKey="onHand" name="On hand" fill={CHART_HEX[5]} radius={[8, 8, 0, 0]} />
+                      <Bar dataKey="minStock" name="Min level" fill={CHART_HEX[1]} radius={[8, 8, 0, 0]} />
                     </BarChart>
                   </ResponsiveContainer>
                 )}

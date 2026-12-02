@@ -118,6 +118,8 @@ function Admin() {
   const [alerts, setAlerts] = useState(0);
   const [bellTick, setBellTick] = useState(0);
   const [navOpen, setNavOpen] = useState(false);
+  const [profileOpen, setProfileOpen] = useState(false);
+  const profileMenuRef = useRef(null);
   const [isMobile, setIsMobile] = useState(false);
   const [collapsed, setCollapsed] = useState(() => {
     try {
@@ -202,11 +204,27 @@ function Admin() {
         searchRef.current?.focus();
         searchRef.current?.select();
       }
-      if (event.key === "Escape") setNavOpen(false);
+      if (event.key === "Escape") {
+        setNavOpen(false);
+        setProfileOpen(false);
+      }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, []);
+
+  useEffect(() => {
+    if (!profileOpen) return undefined;
+    const onPointer = (event) => {
+      if (!profileMenuRef.current?.contains(event.target)) setProfileOpen(false);
+    };
+    window.addEventListener("pointerdown", onPointer);
+    return () => window.removeEventListener("pointerdown", onPointer);
+  }, [profileOpen]);
+
+  useEffect(() => {
+    setProfileOpen(false);
+  }, [location.pathname]);
 
   useEffect(() => {
     document.body.style.overflow = navOpen ? "hidden" : "";
@@ -379,19 +397,55 @@ function Admin() {
               ) : null}
             </NavLink>
 
-            <span className="ad-top-profile">
-              <span className="ad-top-avatar" aria-hidden="true">
-                {(profile?.name || "A").slice(0, 1).toUpperCase()}
-              </span>
-              <span className="ad-top-profile-copy">
-                <strong className="ad-top-profile-name">
-                  {profile?.name || "Admin"}
-                </strong>
-                <small className="ad-top-profile-role">
-                  {profile ? "Administrator" : profileError || "Loading…"}
-                </small>
-              </span>
-            </span>
+            <div className="ad-top-profile-wrap" ref={profileMenuRef}>
+              <button
+                type="button"
+                className={`ad-top-profile${profileOpen ? " ad-top-profile--open" : ""}`}
+                aria-haspopup="menu"
+                aria-expanded={profileOpen}
+                onClick={() => setProfileOpen((open) => !open)}
+              >
+                <span className="ad-top-avatar" aria-hidden="true">
+                  {(profile?.name || "A").slice(0, 1).toUpperCase()}
+                </span>
+                <span className="ad-top-profile-copy">
+                  <strong className="ad-top-profile-name">
+                    {profile?.name || "Admin"}
+                  </strong>
+                  <small className="ad-top-profile-role">
+                    {profile ? "Administrator" : profileError || "Loading…"}
+                  </small>
+                </span>
+              </button>
+              {profileOpen ? (
+                <div className="ad-profile-menu" role="menu">
+                  <NavLink
+                    role="menuitem"
+                    to="/admin/settings"
+                    className="ad-profile-menu-item"
+                    onClick={() => setProfileOpen(false)}
+                  >
+                    <GearIcon /> Business settings
+                  </NavLink>
+                  <NavLink
+                    role="menuitem"
+                    to="/admin/staff"
+                    className="ad-profile-menu-item"
+                    onClick={() => setProfileOpen(false)}
+                  >
+                    <UserIcon /> Staff accounts
+                  </NavLink>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="ad-profile-menu-item ad-profile-menu-item--danger"
+                    onClick={() => logoutSession()}
+                  >
+                    <PowerIcon /> Log out
+                  </button>
+                </div>
+              ) : null}
+            </div>
           </div>
         </header>
 

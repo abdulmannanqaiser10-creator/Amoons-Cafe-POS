@@ -150,37 +150,32 @@ async function deductForCompletedOrder(client, orderId, userId = null) {
   const loaded = await loadRecipeNeeds(client, orderId);
   if (loaded.error) return { error: loaded.error };
   const { needs } = loaded;
+  const warnings = [];
 
   for (const line of needs) {
-    if (line.quantity > line.stockOnHand + 1e-9) {
-      return {
-        error: `Insufficient ${line.name}: need ${line.quantity} ${line.unit}, have ${line.stockOnHand} ${line.unit}`,
-        insufficient: true,
-      };
+    const available = Math.max(0, Number(line.stockOnHand) || 0);
+    const wanted = Number(line.quantity) || 0;
+    const deductQty = Math.min(wanted, available);
+    if (wanted > available + 1e-9) {
+      warnings.push(
+        `Low stock · ${line.name}: needed ${wanted} ${line.unit}, only ${available} ${line.unit} available (deducted ${deductQty}).`
+      );
     }
-  }
+    if (deductQty <= 1e-9) continue;
 
-  for (const line of needs) {
     if (line.ingredientId) {
-      await client.query(
-        `UPDATE ingredients
-            SET quantity = GREATEST(quantity - $1, 0), updated_at = now()
-          WHERE id = $2`,
-        [line.quantity, line.ingredientId]
-      );
-      await client.query(
-        `INSERT INTO ingredient_movements
-           (ingredient_id, quantity, reason, note, reference, order_id, performed_by)
-         VALUES ($1, $2, 'Sale', $3, $4, $5, $6)`,
-        [
-          line.ingredientId,
-          -line.quantity,
-          line.name,
-          String(orderId),
-          orderId,
-          userId,
-        ]
-      );
+      const moved = await moveIngredient(client, {
+        ingredientId: line.ingredientId,
+        quantity: -deductQty,
+        reason: "Sale",
+        note: `Recipe deduction · ${line.name}`,
+        reference: String(orderId),
+        orderId,
+        userId,
+      });
+      if (moved.error) {
+        warnings.push(moved.error);
+      }
     } else if (line.inventoryProductId) {
       const item = await client.query(
         "SELECT id FROM inventory_items WHERE product_id = $1",
@@ -191,7 +186,7 @@ async function deductForCompletedOrder(client, orderId, userId = null) {
         `UPDATE inventory_items
             SET quantity = GREATEST(quantity - $1, 0), updated_at = now()
           WHERE id = $2`,
-        [line.quantity, item.rows[0].id]
+        [deductQty, item.rows[0].id]
       );
       await client.query(
         `INSERT INTO stock_movements
@@ -199,7 +194,7 @@ async function deductForCompletedOrder(client, orderId, userId = null) {
          VALUES ($1, $2, 'Sale', $3, $4, $5)`,
         [
           item.rows[0].id,
-          -line.quantity,
+          -deductQty,
           line.name,
           String(orderId),
           userId,
@@ -236,23 +231,24 @@ async function deductForCompletedOrder(client, orderId, userId = null) {
     if (!item.rowCount) continue;
     const have = Number(item.rows[0].quantity) || 0;
     const want = Number(row.quantity) || 0;
+    const deductQty = Math.min(want, Math.max(0, have));
     if (want > have + 1e-9) {
-      return {
-        error: `Insufficient ${row.name}: need ${want}, have ${have}`,
-        insufficient: true,
-      };
+      warnings.push(
+        `Low stock · ${row.name}: needed ${want}, only ${have} available (deducted ${deductQty}).`
+      );
     }
+    if (deductQty <= 1e-9) continue;
     await client.query(
       `UPDATE inventory_items
           SET quantity = GREATEST(quantity - $1, 0), updated_at = now()
         WHERE id = $2`,
-      [want, item.rows[0].id]
+      [deductQty, item.rows[0].id]
     );
     await client.query(
       `INSERT INTO stock_movements
          (item_id, quantity, reason, note, reference, performed_by)
        VALUES ($1, $2, 'Sale', $3, $4, $5)`,
-      [item.rows[0].id, -want, row.name, String(orderId), userId]
+      [item.rows[0].id, -deductQty, row.name, String(orderId), userId]
     );
   }
 
@@ -261,7 +257,11 @@ async function deductForCompletedOrder(client, orderId, userId = null) {
     [orderId]
   );
 
-  return { ok: true, lines: needs.length + tracked.rowCount };
+  return {
+    ok: true,
+    lines: needs.length + tracked.rowCount,
+    warnings,
+  };
 }
 
 /**
@@ -290,25 +290,17 @@ async function restoreForOrder(client, orderId, userId = null) {
   );
 
   for (const row of movements.rows) {
-    await client.query(
-      `UPDATE ingredients
-          SET quantity = quantity + $1, updated_at = now()
-        WHERE id = $2`,
-      [row.quantity, row.ingredientId]
-    );
-    await client.query(
-      `INSERT INTO ingredient_movements
-         (ingredient_id, quantity, reason, note, reference, order_id, performed_by)
-       VALUES ($1, $2, 'Return', $3, $4, $5, $6)`,
-      [
-        row.ingredientId,
-        row.quantity,
-        row.note || "Order restored",
-        String(orderId),
-        orderId,
-        userId,
-      ]
-    );
+    const moved = await moveIngredient(client, {
+      ingredientId: row.ingredientId,
+      quantity: row.quantity,
+      reason: "Return",
+      note: row.note || "Order restored",
+      reference: String(orderId),
+      orderId,
+      userId,
+      allowNegative: false,
+    });
+    if (moved.error) return { error: moved.error };
   }
 
   const productMoves = await client.query(
@@ -385,10 +377,12 @@ async function moveIngredient(
       WHERE id = $2`,
     [after, ingredientId]
   );
+  const safeAfter = Math.max(after, 0);
   await client.query(
     `INSERT INTO ingredient_movements
-       (ingredient_id, quantity, reason, note, reference, order_id, purchase_id, performed_by)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+       (ingredient_id, quantity, reason, note, reference, order_id, purchase_id,
+        performed_by, quantity_before, quantity_after)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
     [
       ingredientId,
       change,
@@ -398,13 +392,15 @@ async function moveIngredient(
       orderId,
       purchaseId,
       userId,
+      before,
+      safeAfter,
     ]
   );
 
   return {
     ok: true,
     before,
-    after: Math.max(after, 0),
+    after: safeAfter,
     name: item.rows[0].name,
     unit: item.rows[0].unit,
   };

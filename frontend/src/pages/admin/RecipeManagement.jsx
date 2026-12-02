@@ -9,6 +9,9 @@ import {
   AdState,
   AdFormModal,
   AdField,
+  AdSwitch,
+  useNotice,
+  AdToast,
 } from "../../components/admin/AdminUi";
 import OmModal from "../../components/orders/OmModal";
 import ConfirmDialog from "../../components/orders/ConfirmDialog";
@@ -21,10 +24,11 @@ import {
   CutleryIcon,
   AlertIcon,
   BagIcon,
+  ClockIcon,
 } from "../../components/Icons";
 import "./CafeInventory.css";
 
-const PAGE_SIZE = 5;
+const PAGE_SIZE = 6;
 
 function recipeThumb(name = "") {
   const key = String(name).toLowerCase();
@@ -37,30 +41,85 @@ function recipeThumb(name = "") {
   return "/products/hot-coffee.png";
 }
 
+function recipeImage(recipe) {
+  const url = String(recipe?.imageUrl || "").trim();
+  if (url) return url;
+  return recipeThumb(recipe?.name || recipe?.productName);
+}
+
+function formatPrep(minutes) {
+  if (minutes == null || minutes === "") return "—";
+  const value = Number(minutes);
+  if (!Number.isFinite(value) || value <= 0) return "—";
+  if (value < 60) return `${value} min`;
+  const hours = Math.floor(value / 60);
+  const rest = value % 60;
+  return rest ? `${hours}h ${rest}m` : `${hours}h`;
+}
+
 const emptyIngredient = () => ({
   ingredientId: "",
   quantity: "",
   unit: "g",
 });
 
+const emptyForm = () => ({
+  productId: "",
+  name: "",
+  category: "",
+  notes: "",
+  instructions: "",
+  isActive: true,
+  sellingPrice: "",
+  prepTimeMinutes: "",
+  servings: "1",
+  imageUrl: "",
+  ingredients: [emptyIngredient()],
+});
+
+const RECIPE_UNITS = ["g", "ml", "pcs", "kg", "liter"];
+
+function unitConversionFactor(fromUnit, toUnit) {
+  const from = String(fromUnit || "").toLowerCase();
+  const to = String(toUnit || "").toLowerCase();
+  if (from === "kg" && to === "g") return 1000;
+  if (from === "g" && to === "kg") return 0.001;
+  if ((from === "liter" || from === "l") && to === "ml") return 1000;
+  if (from === "ml" && (to === "liter" || to === "l")) return 0.001;
+  return 1;
+}
+
+function ingredientLineCost(row, catalog) {
+  const ing = (catalog || []).find(
+    (item) => Number(item.id) === Number(row.ingredientId)
+  );
+  const qty = Number(row.quantity) || 0;
+  const price = Number(ing?.purchasePrice) || 0;
+  if (!ing || qty <= 0) return 0;
+  const factor = unitConversionFactor(row.unit, ing.unit);
+  return qty * factor * price;
+}
+
+function recipeIngredientCount(recipe) {
+  return (recipe?.ingredients || []).filter((row) => row.ingredientId).length;
+}
+
 function RecipeManagement({ onChanged }) {
+  const { notice, notify } = useNotice();
   const [searchDraft, setSearchDraft] = useState("");
   const [query, setQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState("all");
+  const [layout, setLayout] = useState("grid");
   const [page, setPage] = useState(1);
   const [editing, setEditing] = useState(null);
   const [viewing, setViewing] = useState(null);
   const [formOpen, setFormOpen] = useState(false);
-  const [form, setForm] = useState({
-    productId: "",
-    name: "",
-    notes: "",
-    instructions: "",
-    isActive: true,
-    ingredients: [emptyIngredient()],
-  });
+  const [form, setForm] = useState(emptyForm());
+  const [deleteTarget, setDeleteTarget] = useState(null);
   const [errors, setErrors] = useState("");
+  const [fieldErrors, setFieldErrors] = useState({});
   const [saving, setSaving] = useState(false);
+  const [deleting, setDeleting] = useState(false);
   const [menuProducts, setMenuProducts] = useState([]);
   const [ingredientsCatalog, setIngredientsCatalog] = useState([]);
   const [dashboard, setDashboard] = useState(null);
@@ -100,18 +159,19 @@ function RecipeManagement({ onChanged }) {
     );
   }, [menuProducts, usedProductIds, editing]);
 
+  const closeForm = () => {
+    setEditing(null);
+    setFormOpen(false);
+    setErrors("");
+    setFieldErrors({});
+  };
+
   const openCreate = () => {
     setEditing(null);
     setFormOpen(true);
-    setForm({
-      productId: "",
-      name: "",
-      notes: "",
-      instructions: "",
-      isActive: true,
-      ingredients: [emptyIngredient()],
-    });
+    setForm(emptyForm());
     setErrors("");
+    setFieldErrors({});
   };
 
   const openEdit = (recipe) => {
@@ -127,12 +187,22 @@ function RecipeManagement({ onChanged }) {
     setForm({
       productId: String(recipe.productId),
       name: recipe.name || "",
+      category: recipe.category || "",
       notes: recipe.notes || "",
       instructions: recipe.instructions || "",
       isActive: recipe.isActive !== false,
+      sellingPrice:
+        recipe.sellingPriceOverride != null
+          ? String(recipe.sellingPriceOverride)
+          : "",
+      prepTimeMinutes:
+        recipe.prepTimeMinutes != null ? String(recipe.prepTimeMinutes) : "",
+      servings: String(recipe.servings ?? 1),
+      imageUrl: recipe.imageUrl || "",
       ingredients: lines.length ? lines : [emptyIngredient()],
     });
     setErrors("");
+    setFieldErrors({});
   };
 
   const patchIngredient = (index, patch) => {
@@ -144,36 +214,81 @@ function RecipeManagement({ onChanged }) {
     }));
   };
 
-  const estimatedCost = useMemo(() => {
-    return (form.ingredients || []).reduce((sum, row) => {
-      const ing = ingredientsCatalog.find(
-        (item) => Number(item.id) === Number(row.ingredientId)
-      );
-      const qty = Number(row.quantity) || 0;
-      const price = Number(ing?.purchasePrice) || 0;
-      if (!ing) return sum;
-      // Approximate: convert recipe unit into storage unit
-      let factor = 1;
-      const from = String(row.unit || "").toLowerCase();
-      const to = String(ing.unit || "").toLowerCase();
-      if (from === "kg" && to === "g") factor = 1000;
-      else if (from === "g" && to === "kg") factor = 0.001;
-      else if ((from === "liter" || from === "l") && to === "ml") factor = 1000;
-      else if (from === "ml" && (to === "liter" || to === "l")) factor = 0.001;
-      return sum + qty * factor * price;
-    }, 0);
-  }, [form.ingredients, ingredientsCatalog]);
+  const uploadImage = (event) => {
+    const [file] = event.target.files ?? [];
+    if (!file) return;
+
+    if (!["image/png", "image/jpeg", "image/webp", "image/gif"].includes(file.type)) {
+      setErrors("Choose a PNG, JPEG, WebP, or GIF image.");
+      event.target.value = "";
+      return;
+    }
+
+    if (file.size > 2 * 1024 * 1024) {
+      setErrors("Images must be smaller than 2 MB.");
+      event.target.value = "";
+      return;
+    }
+
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === "string") {
+        setForm((prev) => ({ ...prev, imageUrl: reader.result }));
+        setErrors("");
+      }
+    };
+    reader.onerror = () => setErrors("The selected image could not be read.");
+    reader.readAsDataURL(file);
+  };
+
+  const estimatedCost = useMemo(
+    () =>
+      (form.ingredients || []).reduce(
+        (sum, row) => sum + ingredientLineCost(row, ingredientsCatalog),
+        0
+      ),
+    [form.ingredients, ingredientsCatalog]
+  );
+
+  const validateForm = () => {
+    const next = {};
+    if (!form.name.trim()) next.name = "Recipe name is required.";
+    if (!form.productId) next.productId = "Select a menu item.";
+    const validLines = (form.ingredients || []).filter(
+      (row) => row.ingredientId && Number(row.quantity) > 0
+    );
+    if (!validLines.length) {
+      next.ingredients = "Add at least one ingredient with a quantity.";
+    }
+    const servings = form.servings === "" ? 1 : Number(form.servings);
+    if (!Number.isFinite(servings) || servings < 1) {
+      next.servings = "Servings must be at least 1.";
+    }
+    setFieldErrors(next);
+    return Object.keys(next).length === 0;
+  };
 
   const save = async () => {
-    setSaving(true);
     setErrors("");
+    if (!validateForm()) {
+      notify("error", "Fix the highlighted fields.");
+      return;
+    }
+    setSaving(true);
     try {
       const payload = {
         productId: Number(form.productId),
         name: form.name.trim(),
+        category: form.category.trim(),
         notes: form.notes.trim(),
         instructions: form.instructions.trim(),
         isActive: form.isActive !== false,
+        sellingPrice:
+          form.sellingPrice === "" ? null : Number(form.sellingPrice),
+        prepTimeMinutes:
+          form.prepTimeMinutes === "" ? null : Number(form.prepTimeMinutes),
+        servings: form.servings === "" ? 1 : Number(form.servings),
+        imageUrl: form.imageUrl.trim(),
         ingredients: (form.ingredients || [])
           .filter((row) => row.ingredientId && Number(row.quantity) > 0)
           .map((row) => ({
@@ -182,36 +297,44 @@ function RecipeManagement({ onChanged }) {
             unit: row.unit || "g",
           })),
       };
-      if (!payload.productId) throw new Error("Select a menu item.");
-      if (!payload.name) throw new Error("Recipe name is required.");
-      if (!payload.ingredients.length) {
-        throw new Error("Add at least one ingredient.");
-      }
-
       if (editing?.id) {
         await adminApi.recipes.update(editing.id, payload);
+        notify("success", "Recipe updated.");
       } else {
         await adminApi.recipes.create(payload);
+        notify("success", "Recipe created.");
       }
-      setEditing(null);
-      setFormOpen(false);
+      closeForm();
       await reload();
       if (onChanged) await onChanged();
     } catch (problem) {
-      setErrors(problem?.response?.data?.message || problem.message || "Could not save recipe.");
+      const message =
+        problem?.response?.data?.message ||
+        problem.message ||
+        "Could not save recipe.";
+      setErrors(message);
+      notify("error", message);
     } finally {
       setSaving(false);
     }
   };
 
   const remove = async (recipe) => {
-    if (!window.confirm(`Delete recipe “${recipe.name}”?`)) return;
+    setDeleting(true);
     try {
       await adminApi.recipes.remove(recipe.id);
+      setDeleteTarget(null);
+      notify("success", "Recipe deleted.");
       await reload();
       if (onChanged) await onChanged();
     } catch (problem) {
-      setErrors(problem?.response?.data?.message || problem.message || "Could not delete recipe.");
+      const message =
+        problem?.response?.data?.message ||
+        problem.message ||
+        "Could not delete recipe.";
+      notify("error", message);
+    } finally {
+      setDeleting(false);
     }
   };
 
@@ -245,7 +368,10 @@ function RecipeManagement({ onChanged }) {
     return (menuProducts || []).find((row) => String(row.id) === String(form.productId));
   }, [menuProducts, form.productId]);
 
-  const sellingPrice = Number(selectedProduct?.price ?? editing?.productPrice) || 0;
+  const sellingPrice =
+    form.sellingPrice !== "" && form.sellingPrice != null
+      ? Number(form.sellingPrice) || 0
+      : Number(selectedProduct?.price ?? editing?.productPrice) || 0;
   const profitAmount = sellingPrice - estimatedCost;
   const profitMargin =
     sellingPrice > 0 ? Math.round((profitAmount / sellingPrice) * 10000) / 100 : 0;
@@ -259,8 +385,46 @@ function RecipeManagement({ onChanged }) {
     return "crd-margin crd-margin--bad";
   };
 
+  const renderPager = () => (
+    <div className="crd-pager">
+      <span>
+        Showing {(pageSafe - 1) * PAGE_SIZE + 1} to{" "}
+        {Math.min(pageSafe * PAGE_SIZE, filteredRecipes.length)} of{" "}
+        {filteredRecipes.length} recipes
+      </span>
+      <div className="crd-pager-btns">
+        <button
+          type="button"
+          disabled={pageSafe <= 1}
+          onClick={() => setPage((current) => Math.max(1, current - 1))}
+        >
+          Previous
+        </button>
+        {Array.from({ length: totalPages }, (_, index) => index + 1).map((num) => (
+          <button
+            key={num}
+            type="button"
+            className={num === pageSafe ? "is-on" : ""}
+            onClick={() => setPage(num)}
+          >
+            {num}
+          </button>
+        ))}
+        <button
+          type="button"
+          disabled={pageSafe >= totalPages}
+          onClick={() => setPage((current) => Math.min(totalPages, current + 1))}
+        >
+          Next
+        </button>
+      </div>
+    </div>
+  );
+
   return (
     <div className="ad-page ad-page--recipes">
+      <AdToast notice={notice} />
+
       <div className="ad-page-intro">
         <p className="ad-page-intro-copy">
           Create recipes linked to inventory. Completed POS sales deduct ingredients once.
@@ -342,15 +506,28 @@ function RecipeManagement({ onChanged }) {
           <option value="active">Active</option>
           <option value="inactive">Inactive</option>
         </select>
-        <button type="button" className="om-btn om-btn--ghost" onClick={() => reload()}>
-          Filter
-        </button>
+        <div className="rcp-view-toggle" role="group" aria-label="Layout">
+          <button
+            type="button"
+            className={layout === "grid" ? "is-on" : ""}
+            onClick={() => setLayout("grid")}
+          >
+            Cards
+          </button>
+          <button
+            type="button"
+            className={layout === "list" ? "is-on" : ""}
+            onClick={() => setLayout("list")}
+          >
+            List
+          </button>
+        </div>
         <button type="button" className="om-btn om-btn--primary" onClick={openCreate}>
           <PlusIcon className="om-btn-icon" /> Add Recipe
         </button>
       </div>
 
-      <AdPanel title="Recipes Management" sub={`${filteredRecipes.length} recipes`}>
+      <AdPanel title="Recipes" sub={`${filteredRecipes.length} recipes`}>
         {status !== "ready" ? (
           <AdState status={status} error={error} onRetry={reload} />
         ) : filteredRecipes.length === 0 ? (
@@ -362,117 +539,175 @@ function RecipeManagement({ onChanged }) {
               <PlusIcon className="om-btn-icon" /> Add Recipe
             </button>
           </div>
+        ) : layout === "grid" ? (
+          <>
+            <div className="rcp-grid">
+              {pagedRecipes.map((recipe) => (
+                <article key={recipe.id} className="rcp-card">
+                  <div className="rcp-card-media">
+                    <img src={recipeImage(recipe)} alt="" loading="lazy" />
+                    <span
+                      className={`rcp-card-status ad-badge ad-badge--${
+                        recipe.isActive === false ? "gray" : "green"
+                      }`}
+                    >
+                      {recipe.isActive === false ? "Inactive" : "Active"}
+                    </span>
+                  </div>
+                  <div className="rcp-card-body">
+                    <div className="rcp-card-head">
+                      <h3>{recipe.name}</h3>
+                      {recipe.category ? (
+                        <span className="rcp-chip">{recipe.category}</span>
+                      ) : null}
+                    </div>
+                    <p className="rcp-card-menu">{recipe.productName || "—"}</p>
+                    <dl className="rcp-card-meta">
+                      <div>
+                        <dt>Ingredients</dt>
+                        <dd>{recipeIngredientCount(recipe)}</dd>
+                      </div>
+                      <div>
+                        <dt><ClockIcon /></dt>
+                        <dd>{formatPrep(recipe.prepTimeMinutes)}</dd>
+                      </div>
+                      <div>
+                        <dt>Servings</dt>
+                        <dd>{recipe.servings ?? 1}</dd>
+                      </div>
+                    </dl>
+                    <div className="rcp-card-stats">
+                      <div>
+                        <span>Cost</span>
+                        <strong>{formatMoney(recipe.estimatedCost)}</strong>
+                      </div>
+                      <div>
+                        <span>Price</span>
+                        <strong>{formatMoney(recipe.productPrice)}</strong>
+                      </div>
+                      <div>
+                        <span>Margin</span>
+                        <strong className={marginClass(recipe.marginPercent)}>
+                          {recipe.marginPercent ?? 0}%
+                        </strong>
+                      </div>
+                    </div>
+                    <div className="rcp-card-actions ad-row-actions">
+                      <button
+                        type="button"
+                        className="ad-icon-btn"
+                        title="View"
+                        onClick={() => setViewing(recipe)}
+                      >
+                        <EyeIcon size={18} />
+                      </button>
+                      <button
+                        type="button"
+                        className="ad-icon-btn"
+                        title="Edit"
+                        onClick={() => openEdit(recipe)}
+                      >
+                        <EditIcon size={18} />
+                      </button>
+                      <button
+                        type="button"
+                        className="ad-icon-btn"
+                        title="Delete"
+                        onClick={() => setDeleteTarget(recipe)}
+                      >
+                        <TrashIcon size={18} />
+                      </button>
+                    </div>
+                  </div>
+                </article>
+              ))}
+            </div>
+            {renderPager()}
+          </>
         ) : (
           <>
             <div className="crd-table-wrap">
-              <table className="crd-table">
+              <table className="crd-table crd-table--compact">
                 <thead>
                   <tr>
-                    <th>Image</th>
-                    <th>Recipe Name</th>
-                    <th>Menu Item</th>
+                    <th>Recipe</th>
+                    <th>Menu item</th>
                     <th>Ingredients</th>
-                    <th>Quantity</th>
-                    <th>Unit</th>
-                    <th>Preparation</th>
-                    <th>Total Cost</th>
-                    <th>Selling Price</th>
-                    <th>Profit Margin</th>
+                    <th>Cost</th>
+                    <th>Price</th>
+                    <th>Margin</th>
                     <th>Status</th>
                     <th>Actions</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {pagedRecipes.map((recipe) => {
-                    const lines = recipe.ingredients || [];
-                    return (
-                      <tr key={recipe.id}>
-                        <td>
+                  {pagedRecipes.map((recipe) => (
+                    <tr key={recipe.id}>
+                      <td>
+                        <div className="rcp-list-cell">
                           <img
                             className="crd-thumb"
-                            src={recipeThumb(recipe.name || recipe.productName)}
+                            src={recipeImage(recipe)}
                             alt=""
                           />
-                        </td>
-                        <td><strong>{recipe.name}</strong></td>
-                        <td>{recipe.productName || "—"}</td>
-                        <td>
-                          {lines.map((ing) => ing.ingredientName).filter(Boolean).join(", ") || "—"}
-                        </td>
-                        <td>
-                          {lines.map((ing) => ing.quantity).join(", ") || "—"}
-                        </td>
-                        <td>
-                          {lines.map((ing) => ing.unit).join(", ") || "—"}
-                        </td>
-                        <td>
-                          <span className="ad-muted">
-                            {(recipe.instructions || "—").slice(0, 48)}
-                            {(recipe.instructions || "").length > 48 ? "…" : ""}
-                          </span>
-                        </td>
-                        <td>{formatMoney(recipe.estimatedCost)}</td>
-                        <td>{formatMoney(recipe.productPrice)}</td>
-                        <td>
-                          <span className={marginClass(recipe.marginPercent)}>
-                            {recipe.marginPercent ?? 0}%
-                          </span>
-                        </td>
-                        <td>
-                          <span className={`ad-badge ad-badge--${recipe.isActive === false ? "gray" : "green"}`}>
-                            {recipe.isActive === false ? "Inactive" : "Active"}
-                          </span>
-                        </td>
-                        <td className="ad-row-actions">
-                          <button type="button" className="ad-icon-btn" title="View" onClick={() => setViewing(recipe)}>
-                            <EyeIcon />
-                          </button>
-                          <button type="button" className="ad-icon-btn" title="Edit" onClick={() => openEdit(recipe)}>
-                            <EditIcon />
-                          </button>
-                          <button type="button" className="ad-icon-btn" title="Delete" onClick={() => remove(recipe)}>
-                            <TrashIcon />
-                          </button>
-                        </td>
-                      </tr>
-                    );
-                  })}
+                          <div>
+                            <strong>{recipe.name}</strong>
+                            {recipe.category ? (
+                              <small className="ad-muted">{recipe.category}</small>
+                            ) : null}
+                          </div>
+                        </div>
+                      </td>
+                      <td>{recipe.productName || "—"}</td>
+                      <td>{recipeIngredientCount(recipe)}</td>
+                      <td>{formatMoney(recipe.estimatedCost)}</td>
+                      <td>{formatMoney(recipe.productPrice)}</td>
+                      <td>
+                        <span className={marginClass(recipe.marginPercent)}>
+                          {recipe.marginPercent ?? 0}%
+                        </span>
+                      </td>
+                      <td>
+                        <span
+                          className={`ad-badge ad-badge--${
+                            recipe.isActive === false ? "gray" : "green"
+                          }`}
+                        >
+                          {recipe.isActive === false ? "Inactive" : "Active"}
+                        </span>
+                      </td>
+                      <td className="ad-row-actions">
+                        <button
+                          type="button"
+                          className="ad-icon-btn"
+                          title="View"
+                          onClick={() => setViewing(recipe)}
+                        >
+                          <EyeIcon size={18} />
+                        </button>
+                        <button
+                          type="button"
+                          className="ad-icon-btn"
+                          title="Edit"
+                          onClick={() => openEdit(recipe)}
+                        >
+                          <EditIcon size={18} />
+                        </button>
+                        <button
+                          type="button"
+                          className="ad-icon-btn"
+                          title="Delete"
+                          onClick={() => setDeleteTarget(recipe)}
+                        >
+                          <TrashIcon size={18} />
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
                 </tbody>
               </table>
             </div>
-            <div className="crd-pager">
-              <span>
-                Showing {(pageSafe - 1) * PAGE_SIZE + 1} to{" "}
-                {Math.min(pageSafe * PAGE_SIZE, filteredRecipes.length)} of{" "}
-                {filteredRecipes.length} recipes
-              </span>
-              <div className="crd-pager-btns">
-                <button
-                  type="button"
-                  disabled={pageSafe <= 1}
-                  onClick={() => setPage((current) => Math.max(1, current - 1))}
-                >
-                  Previous
-                </button>
-                {Array.from({ length: totalPages }, (_, index) => index + 1).map((num) => (
-                  <button
-                    key={num}
-                    type="button"
-                    className={num === pageSafe ? "is-on" : ""}
-                    onClick={() => setPage(num)}
-                  >
-                    {num}
-                  </button>
-                ))}
-                <button
-                  type="button"
-                  disabled={pageSafe >= totalPages}
-                  onClick={() => setPage((current) => Math.min(totalPages, current + 1))}
-                >
-                  Next
-                </button>
-              </div>
-            </div>
+            {renderPager()}
           </>
         )}
       </AdPanel>
@@ -490,8 +725,9 @@ function RecipeManagement({ onChanged }) {
                 type="button"
                 className="om-btn om-btn--primary"
                 onClick={() => {
+                  const recipe = viewing;
                   setViewing(null);
-                  openEdit(viewing);
+                  openEdit(recipe);
                 }}
               >
                 Edit Recipe
@@ -499,16 +735,28 @@ function RecipeManagement({ onChanged }) {
             </>
           }
         >
-          <div className="woa-meta">
-            <div><span>Menu Item</span><strong>{viewing.productName || "—"}</strong></div>
+          <div className="rcp-detail-hero">
+            <img src={recipeImage(viewing)} alt="" />
+          </div>
+          <div className="woa-meta rcp-detail-meta">
+            <div><span>Menu item</span><strong>{viewing.productName || "—"}</strong></div>
+            <div><span>Category</span><strong>{viewing.category || "—"}</strong></div>
             <div><span>Status</span><strong>{viewing.isActive === false ? "Inactive" : "Active"}</strong></div>
-            <div><span>Total Cost</span><strong>{formatMoney(viewing.estimatedCost)}</strong></div>
-            <div><span>Selling Price</span><strong>{formatMoney(viewing.productPrice)}</strong></div>
+            <div><span>Prep time</span><strong>{formatPrep(viewing.prepTimeMinutes)}</strong></div>
+            <div><span>Servings</span><strong>{viewing.servings ?? 1}</strong></div>
+            <div><span>Ingredient cost</span><strong>{formatMoney(viewing.estimatedCost)}</strong></div>
+            <div><span>Selling price</span><strong>{formatMoney(viewing.productPrice)}</strong></div>
             <div><span>Profit</span><strong>{formatMoney(viewing.estimatedMargin)}</strong></div>
             <div><span>Margin</span><strong>{viewing.marginPercent ?? 0}%</strong></div>
           </div>
-          <p style={{ marginTop: 12 }}><strong>Preparation</strong></p>
+          <p style={{ marginTop: 12 }}><strong>Preparation steps</strong></p>
           <p className="ad-muted">{viewing.instructions || "No instructions added."}</p>
+          {viewing.notes ? (
+            <>
+              <p style={{ marginTop: 12 }}><strong>Notes</strong></p>
+              <p className="ad-muted">{viewing.notes}</p>
+            </>
+          ) : null}
           <div className="ad-table-wrap" style={{ marginTop: 12 }}>
             <table className="ad-table">
               <thead>
@@ -531,190 +779,331 @@ function RecipeManagement({ onChanged }) {
       {formOpen ? (
         <AdFormModal
           title={editing ? `Edit ${editing.name}` : "New recipe"}
-          onClose={() => {
-            setEditing(null);
-            setFormOpen(false);
-            setErrors("");
-          }}
-          onSubmit={(event) => {
-            event?.preventDefault?.();
-            save();
-          }}
+          onClose={closeForm}
+          onSubmit={save}
           saving={saving}
           error={errors}
+          size="lg"
         >
-          <div className="ad-form-section">
-            <h3 className="ad-form-section-title">Basic information</h3>
-            <AdField label="Menu item" htmlFor="recipe-product">
-              <select
-                id="recipe-product"
-                value={form.productId}
-                onChange={(event) => {
-                  const product = productOptions.find(
-                    (row) => String(row.id) === event.target.value
-                  );
-                  setForm((prev) => ({
-                    ...prev,
-                    productId: event.target.value,
-                    name: prev.name || product?.name || "",
-                  }));
-                }}
+          <div className="rcp-form-grid">
+            <section className="rcp-form-panel ad-form-section">
+              <h3 className="ad-form-section-title">Basic info</h3>
+              <AdField
+                label="Recipe name"
+                htmlFor="recipe-name"
+                error={fieldErrors.name}
               >
-                <option value="">Select product…</option>
-                {productOptions.map((product) => (
-                  <option key={product.id} value={product.id}>
-                    {product.name}
-                  </option>
-                ))}
-              </select>
-            </AdField>
-
-            <AdField label="Recipe name" htmlFor="recipe-name">
-              <input
-                id="recipe-name"
-                value={form.name}
-                onChange={(event) => setForm((prev) => ({ ...prev, name: event.target.value }))}
-              />
-            </AdField>
-
-            <label className="ad-check">
-              <input
-                type="checkbox"
-                checked={form.isActive}
-                onChange={(event) =>
-                  setForm((prev) => ({ ...prev, isActive: event.target.checked }))
-                }
-              />
-              Active recipe
-            </label>
-          </div>
-
-          <div className="ad-form-section">
-            <h3 className="ad-form-section-title">Cost & pricing</h3>
-            <div className="ad-cost-strip">
-              <div>
-                <span>Total ingredient cost</span>
-                <strong>{formatMoney(estimatedCost)}</strong>
-              </div>
-              <div>
-                <span>Selling price (menu)</span>
-                <strong>{formatMoney(sellingPrice)}</strong>
-              </div>
-              <div>
-                <span>Expected profit</span>
-                <strong className={`crd-margin crd-margin--${marginTone}`}>
-                  {formatMoney(profitAmount)}
-                </strong>
-              </div>
-              <div>
-                <span>Profit margin</span>
-                <strong className={`crd-margin crd-margin--${marginTone}`}>
-                  {profitMargin}%
-                </strong>
-              </div>
-            </div>
-          </div>
-
-          <div className="ad-form-section">
-            <h3 className="ad-form-section-title">Instructions</h3>
-            <AdField label="Preparation instructions" htmlFor="recipe-instructions">
-              <textarea
-                id="recipe-instructions"
-                rows={3}
-                value={form.instructions}
-                onChange={(event) =>
-                  setForm((prev) => ({ ...prev, instructions: event.target.value }))
-                }
-              />
-            </AdField>
-
-            <AdField label="Notes" htmlFor="recipe-notes">
-              <textarea
-                id="recipe-notes"
-                rows={2}
-                value={form.notes}
-                onChange={(event) => setForm((prev) => ({ ...prev, notes: event.target.value }))}
-              />
-            </AdField>
-          </div>
-
-          <div className="ad-form-section">
-            <div className="ad-recipe-ings-head">
-              <h3 className="ad-form-section-title">Ingredients</h3>
-              <span>Estimated cost: {formatMoney(estimatedCost)}</span>
-            </div>
-            <div className="ad-recipe-ings">
-            {(form.ingredients || []).map((row, index) => (
-              <div className="ad-recipe-ing-row" key={`ing-${index}`}>
-                <select
-                  value={row.ingredientId}
+                <input
+                  id="recipe-name"
+                  required
+                  value={form.name}
                   onChange={(event) => {
-                    const ing = ingredientsCatalog.find(
-                      (item) => String(item.id) === event.target.value
+                    setFieldErrors((prev) => ({ ...prev, name: undefined }));
+                    setForm((prev) => ({ ...prev, name: event.target.value }));
+                  }}
+                />
+              </AdField>
+
+              <AdField
+                label="Menu item"
+                htmlFor="recipe-product"
+                error={fieldErrors.productId}
+              >
+                <select
+                  id="recipe-product"
+                  value={form.productId}
+                  onChange={(event) => {
+                    setFieldErrors((prev) => ({ ...prev, productId: undefined }));
+                    const product = productOptions.find(
+                      (row) => String(row.id) === event.target.value
                     );
-                    patchIngredient(index, {
-                      ingredientId: event.target.value,
-                      unit: ing?.unit || row.unit || "g",
-                    });
+                    setForm((prev) => ({
+                      ...prev,
+                      productId: event.target.value,
+                      name: prev.name || product?.name || "",
+                      category: prev.category || product?.category || "",
+                      sellingPrice:
+                        prev.sellingPrice === "" && product?.price != null
+                          ? String(product.price)
+                          : prev.sellingPrice,
+                    }));
                   }}
                 >
-                  <option value="">Ingredient…</option>
-                  {ingredientsCatalog.map((item) => (
-                    <option key={item.id} value={item.id}>
-                      {item.name} ({item.quantity} {item.unit})
+                  <option value="">Select menu item…</option>
+                  {productOptions.map((product) => (
+                    <option key={product.id} value={product.id}>
+                      {product.name}
                     </option>
                   ))}
                 </select>
+              </AdField>
+
+              <AdField label="Category" htmlFor="recipe-category">
                 <input
-                  type="number"
-                  min="0"
-                  step="0.001"
-                  placeholder="Qty"
-                  value={row.quantity}
+                  id="recipe-category"
+                  placeholder="e.g. Coffee, Pastry…"
+                  value={form.category}
                   onChange={(event) =>
-                    patchIngredient(index, { quantity: event.target.value })
+                    setForm((prev) => ({ ...prev, category: event.target.value }))
                   }
                 />
-                <select
-                  value={row.unit}
-                  onChange={(event) =>
-                    patchIngredient(index, { unit: event.target.value })
-                  }
+              </AdField>
+
+              <AdSwitch
+                label="Active recipe"
+                help={form.isActive ? "Visible on POS deductions" : "Inactive — no stock deductions"}
+                checked={form.isActive}
+                onChange={(active) =>
+                  setForm((prev) => ({ ...prev, isActive: active }))
+                }
+              />
+
+              <div className="rcp-form-row">
+                <AdField label="Prep time (min)" htmlFor="recipe-prep">
+                  <input
+                    id="recipe-prep"
+                    type="number"
+                    min="0"
+                    step="1"
+                    placeholder="e.g. 15"
+                    value={form.prepTimeMinutes}
+                    onChange={(event) =>
+                      setForm((prev) => ({ ...prev, prepTimeMinutes: event.target.value }))
+                    }
+                  />
+                </AdField>
+                <AdField
+                  label="Servings"
+                  htmlFor="recipe-servings"
+                  error={fieldErrors.servings}
                 >
-                  {["kg", "g", "liter", "ml", "pcs"].map((unit) => (
-                    <option key={unit} value={unit}>{unit}</option>
-                  ))}
-                </select>
+                  <input
+                    id="recipe-servings"
+                    type="number"
+                    min="1"
+                    step="1"
+                    value={form.servings}
+                    onChange={(event) => {
+                      setFieldErrors((prev) => ({ ...prev, servings: undefined }));
+                      setForm((prev) => ({ ...prev, servings: event.target.value }));
+                    }}
+                  />
+                </AdField>
+              </div>
+
+              <AdField label="Recipe image" htmlFor="recipe-image-file">
+                <input
+                  id="recipe-image-file"
+                  type="file"
+                  accept="image/png,image/jpeg,image/webp,image/gif"
+                  onChange={uploadImage}
+                />
+              </AdField>
+              {form.imageUrl ? (
+                <div className="rcp-form-preview">
+                  <img src={form.imageUrl} alt="" />
+                  <button
+                    type="button"
+                    className="om-btn om-btn--ghost"
+                    onClick={() => setForm((prev) => ({ ...prev, imageUrl: "" }))}
+                  >
+                    Remove image
+                  </button>
+                </div>
+              ) : null}
+            </section>
+
+            <section className="rcp-form-panel ad-form-section">
+              <h3 className="ad-form-section-title">Costing</h3>
+              <AdField
+                label="Total cost"
+                htmlFor="recipe-total-cost"
+                hint="Calculated from ingredient lines."
+              >
+                <input
+                  id="recipe-total-cost"
+                  readOnly
+                  value={formatMoney(estimatedCost)}
+                />
+              </AdField>
+              <AdField
+                label="Selling price"
+                htmlFor="recipe-selling"
+                hint="Leave blank to use the menu item price."
+              >
+                <input
+                  id="recipe-selling"
+                  type="number"
+                  min="0"
+                  step="0.01"
+                  placeholder={
+                    selectedProduct?.price != null ? String(selectedProduct.price) : ""
+                  }
+                  value={form.sellingPrice}
+                  onChange={(event) =>
+                    setForm((prev) => ({ ...prev, sellingPrice: event.target.value }))
+                  }
+                />
+              </AdField>
+              <div className="ad-cost-strip rcp-cost-strip">
+                <div>
+                  <span>Selling price</span>
+                  <strong>{formatMoney(sellingPrice)}</strong>
+                </div>
+                <div>
+                  <span>Profit</span>
+                  <strong className={`crd-margin crd-margin--${marginTone}`}>
+                    {formatMoney(profitAmount)}
+                  </strong>
+                </div>
+                <div>
+                  <span>Margin</span>
+                  <strong className={`crd-margin crd-margin--${marginTone}`}>
+                    {profitMargin}%
+                  </strong>
+                </div>
+              </div>
+            </section>
+
+            <section className="rcp-form-panel rcp-form-grid__full ad-form-section">
+              <div className="ad-recipe-ings-head">
+                <h3 className="ad-form-section-title">Ingredients</h3>
+                <span className="rcp-form-cost-pill">
+                  Total: {formatMoney(estimatedCost)}
+                </span>
+              </div>
+              {fieldErrors.ingredients ? (
+                <p className="om-error">{fieldErrors.ingredients}</p>
+              ) : null}
+              <div className="rcp-ing-grid">
+                <div className="rcp-ing-head" aria-hidden="true">
+                  <span>Ingredient</span>
+                  <span>Qty</span>
+                  <span>Unit</span>
+                  <span>Line cost</span>
+                  <span />
+                </div>
+                {(form.ingredients || []).map((row, index) => (
+                  <div className="rcp-ing-row" key={`ing-${index}`}>
+                    <select
+                      aria-label={`Ingredient ${index + 1}`}
+                      value={row.ingredientId}
+                      onChange={(event) => {
+                        setFieldErrors((prev) => ({ ...prev, ingredients: undefined }));
+                        const ing = ingredientsCatalog.find(
+                          (item) => String(item.id) === event.target.value
+                        );
+                        patchIngredient(index, {
+                          ingredientId: event.target.value,
+                          unit: ing?.unit || row.unit || "g",
+                        });
+                      }}
+                    >
+                      <option value="">From inventory…</option>
+                      {ingredientsCatalog.map((item) => (
+                        <option key={item.id} value={item.id}>
+                          {item.name} ({item.quantity} {item.unit})
+                        </option>
+                      ))}
+                    </select>
+                    <input
+                      type="number"
+                      min="0"
+                      step="0.001"
+                      placeholder="Qty"
+                      aria-label={`Quantity ${index + 1}`}
+                      value={row.quantity}
+                      onChange={(event) => {
+                        setFieldErrors((prev) => ({ ...prev, ingredients: undefined }));
+                        patchIngredient(index, { quantity: event.target.value });
+                      }}
+                    />
+                    <select
+                      aria-label={`Unit ${index + 1}`}
+                      value={row.unit}
+                      onChange={(event) =>
+                        patchIngredient(index, { unit: event.target.value })
+                      }
+                    >
+                      {RECIPE_UNITS.map((unit) => (
+                        <option key={unit} value={unit}>
+                          {unit}
+                        </option>
+                      ))}
+                    </select>
+                    <span className="rcp-ing-line-cost">
+                      {formatMoney(ingredientLineCost(row, ingredientsCatalog))}
+                    </span>
+                    <button
+                      type="button"
+                      className="ad-icon-btn"
+                      title="Remove ingredient"
+                      onClick={() =>
+                        setForm((prev) => ({
+                          ...prev,
+                          ingredients: prev.ingredients.filter((_, i) => i !== index),
+                        }))
+                      }
+                      disabled={form.ingredients.length <= 1}
+                    >
+                      <TrashIcon size={18} />
+                    </button>
+                  </div>
+                ))}
                 <button
                   type="button"
-                  className="ad-icon-btn"
-                  onClick={() =>
+                  className="om-btn om-btn--ghost rcp-add-ing"
+                  onClick={() => {
+                    setFieldErrors((prev) => ({ ...prev, ingredients: undefined }));
                     setForm((prev) => ({
                       ...prev,
-                      ingredients: prev.ingredients.filter((_, i) => i !== index),
-                    }))
-                  }
-                  disabled={form.ingredients.length <= 1}
+                      ingredients: [...prev.ingredients, emptyIngredient()],
+                    }));
+                  }}
                 >
-                  <TrashIcon />
+                  <PlusIcon size={18} /> Add ingredient
                 </button>
               </div>
-            ))}
-            <button
-              type="button"
-              className="om-btn om-btn--ghost"
-              onClick={() =>
-                setForm((prev) => ({
-                  ...prev,
-                  ingredients: [...prev.ingredients, emptyIngredient()],
-                }))
-              }
-            >
-              <PlusIcon /> Add ingredient
-            </button>
-            </div>
+            </section>
+
+            <section className="rcp-form-panel rcp-form-grid__full ad-form-section">
+              <h3 className="ad-form-section-title">Preparation</h3>
+              <AdField label="Instructions" htmlFor="recipe-instructions">
+                <textarea
+                  id="recipe-instructions"
+                  rows={5}
+                  placeholder="Describe each preparation step…"
+                  value={form.instructions}
+                  onChange={(event) =>
+                    setForm((prev) => ({ ...prev, instructions: event.target.value }))
+                  }
+                />
+              </AdField>
+              <AdField label="Notes (optional)" htmlFor="recipe-notes">
+                <textarea
+                  id="recipe-notes"
+                  rows={2}
+                  value={form.notes}
+                  onChange={(event) =>
+                    setForm((prev) => ({ ...prev, notes: event.target.value }))
+                  }
+                />
+              </AdField>
+            </section>
           </div>
         </AdFormModal>
+      ) : null}
+
+      {deleteTarget ? (
+        <ConfirmDialog
+          title={`Delete “${deleteTarget.name}”?`}
+          message="This permanently removes the recipe. The menu item stays on the till but will no longer deduct inventory ingredients."
+          confirmLabel="Delete recipe"
+          cancelLabel="Keep recipe"
+          busy={deleting}
+          onCancel={() => setDeleteTarget(null)}
+          onConfirm={() => remove(deleteTarget)}
+        />
       ) : null}
     </div>
   );

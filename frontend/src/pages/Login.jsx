@@ -4,21 +4,38 @@ import { api, errorMessage } from "../api/client";
 import { useMenu } from "../components/MenuProvider";
 
 const PIN_LENGTH = 5;
-const REMEMBER_KEY = "softpos.login.remember";
+const KEYPAD_DIGITS = ["1", "2", "3", "4", "5", "6", "7", "8", "9"];
 
-function EyeIcon({ off }) {
+function BackspaceIcon() {
   return (
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12Z" />
-      <circle cx="12" cy="12" r="3.1" />
-      {off ? <path d="M4 4l16 16" /> : null}
+    <svg
+      className="key-icon"
+      width="20"
+      height="20"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.7"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M20 6H9.6a2 2 0 0 0-1.5.7l-4 4.6a1.2 1.2 0 0 0 0 1.4l4 4.6a2 2 0 0 0 1.5.7H20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2Z" />
+      <path d="m13.5 9.5-4 5M9.5 9.5l4 5" />
     </svg>
   );
 }
 
 function AlertIcon() {
   return (
-    <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+    <svg
+      className="pin-message-icon"
+      width="18"
+      height="18"
+      viewBox="0 0 24 24"
+      fill="none"
+      aria-hidden="true"
+    >
       <circle cx="12" cy="12" r="9" fill="currentColor" opacity="0.14" />
       <circle cx="12" cy="12" r="9" stroke="currentColor" strokeWidth="1.7" />
       <path d="M12 7.4v5.2" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" />
@@ -27,24 +44,41 @@ function AlertIcon() {
   );
 }
 
+function RevealIcon({ off }) {
+  return (
+    <svg
+      className="pin-reveal-icon"
+      width="18"
+      height="18"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.7"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12Z" />
+      <circle cx="12" cy="12" r="3.1" />
+      {off ? <path d="M4 4l16 16" /> : null}
+    </svg>
+  );
+}
+
 function BrandPanel() {
   return (
-    <aside className="auth-brand" aria-label="Amoons brand">
-      <div className="auth-brand-pattern" aria-hidden="true" />
-      <div className="auth-brand-glow" aria-hidden="true" />
-      <div className="auth-brand-content">
-        <p className="auth-brand-kicker">Amoons Soft-POS</p>
-        <h1 className="auth-brand-title">Crafted for modern hospitality.</h1>
-        <p className="auth-brand-copy">
-          Secure till access, live inventory, and elegant cafe operations — all in one premium workspace.
-        </p>
-        <ul className="auth-brand-points">
-          <li>Burgundy-grade security with staff PIN access</li>
-          <li>Realtime website orders into the till</li>
-          <li>Recipe-aware stock and manager insights</li>
-        </ul>
+    <aside className="brand-panel brand-panel--coffee" aria-label="Amoons">
+      <img
+        className="brand-coffee-photo"
+        src="/login-coffee.jpg"
+        alt=""
+        decoding="async"
+      />
+      <div className="brand-coffee-veil" aria-hidden="true" />
+      <div className="brand-art brand-art--coffee">
+        <p className="brand-coffee-quote brand-coffee-amoons">Amoons</p>
+        <p className="brand-coffee-tag">Crafted for modern hospitality.</p>
       </div>
-      <p className="auth-brand-foot">EST. 2024 · Lexcore Solutions</p>
     </aside>
   );
 }
@@ -52,185 +86,189 @@ function BrandPanel() {
 function Login() {
   const navigate = useNavigate();
   const { reload } = useMenu();
-  const [identity, setIdentity] = useState(() => {
-    try {
-      return localStorage.getItem(REMEMBER_KEY) || "";
-    } catch {
-      return "";
-    }
-  });
   const [pin, setPin] = useState("");
   const [showPin, setShowPin] = useState(false);
-  const [remember, setRemember] = useState(() => {
-    try {
-      return Boolean(localStorage.getItem(REMEMBER_KEY));
-    } catch {
-      return false;
-    }
-  });
   const [error, setError] = useState("");
-  const [fieldErrors, setFieldErrors] = useState({});
   const [verifying, setVerifying] = useState(false);
   const submitting = useRef(false);
-  const pinRef = useRef(null);
 
   const verify = useCallback(
     async (value) => {
       if (submitting.current) return;
-      const cleaned = String(value || "").replace(/\D/g, "").slice(0, PIN_LENGTH);
-      const nextErrors = {};
-      if (!cleaned || cleaned.length !== PIN_LENGTH) {
-        nextErrors.pin = "Enter your 5-digit staff PIN.";
-      }
-      if (Object.keys(nextErrors).length) {
-        setFieldErrors(nextErrors);
-        setError("");
-        return;
-      }
-
       submitting.current = true;
       setVerifying(true);
       setError("");
-      setFieldErrors({});
 
       try {
-        const { data } = await api.post("/auth/login", {
-          pin: cleaned,
-          identity: identity.trim() || undefined,
-        });
-        try {
-          if (remember && identity.trim()) {
-            localStorage.setItem(REMEMBER_KEY, identity.trim());
-          } else {
-            localStorage.removeItem(REMEMBER_KEY);
-          }
-        } catch {
-          /* ignore storage failures */
-        }
+        const { data } = await api.post("/auth/login", { pin: value });
         localStorage.setItem("token", data.token);
         await reload();
         navigate(data.role === "admin" ? "/admin" : "/home", { replace: true });
       } catch (problem) {
-        setError(errorMessage(problem, "Incorrect credentials. Try again."));
+        setError(errorMessage(problem, "Incorrect PIN. Try again."));
         setPin("");
-        pinRef.current?.focus();
       } finally {
         submitting.current = false;
         setVerifying(false);
       }
     },
-    [identity, navigate, reload, remember]
+    [navigate, reload]
   );
 
   useEffect(() => {
-    pinRef.current?.focus();
-  }, []);
+    if (pin.length === PIN_LENGTH) verify(pin);
+  }, [pin, verify]);
 
-  const onSubmit = (event) => {
-    event.preventDefault();
-    void verify(pin);
+  useEffect(() => {
+    const onKey = (event) => {
+      if (verifying) return;
+      if (/^[0-9]$/.test(event.key)) {
+        event.preventDefault();
+        setPin((current) => (current.length < PIN_LENGTH ? current + event.key : current));
+      } else if (event.key === "Backspace") {
+        event.preventDefault();
+        setPin((current) => current.slice(0, -1));
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [verifying]);
+
+  const addDigit = (digit) => {
+    if (verifying) return;
+    setPin((current) => (current.length < PIN_LENGTH ? current + digit : current));
   };
 
+  const removeDigit = () => {
+    if (verifying) return;
+    setPin((current) => current.slice(0, -1));
+  };
+
+  const activeIndex = pin.length < PIN_LENGTH ? pin.length : -1;
+
   return (
-    <main className="auth-page">
-      <div className="auth-shell">
-        <BrandPanel />
+    <main className="login-page login-page--coffee relative min-h-screen w-full overflow-hidden">
+      <div className="login-coffee-bg" aria-hidden="true">
+        <img src="/login-coffee.jpg" alt="" />
+        <span className="login-coffee-shade" />
+      </div>
 
-        <section className="auth-panel" aria-label="Sign in" aria-busy={verifying}>
-          <div className="auth-card">
-            <header className="auth-card-head">
-              <p className="auth-card-kicker">Welcome back</p>
-              <h2 className="auth-card-title">Sign in</h2>
-              <p className="auth-card-sub">
-                Use your staff email or username and your secure 5-digit PIN.
+      <div className="login-stage">
+        <div className="login-shell login-shell--modern login-shell--no-lexcore">
+          <BrandPanel />
+
+          <section className="login-panel" aria-label="Staff PIN login" aria-busy={verifying}>
+            <div className="login-body">
+              <p className="sr-only">
+                Enter your 5-digit PIN using the keypad or your keyboard number keys.
               </p>
-            </header>
 
-            <form className="auth-form" onSubmit={onSubmit} noValidate>
-              <label className="auth-field">
-                <span>Email or username</span>
-                <input
-                  type="text"
-                  name="identity"
-                  autoComplete="username"
-                  placeholder="e.g. manager@amoons.com"
-                  value={identity}
-                  onChange={(event) => setIdentity(event.target.value)}
-                  disabled={verifying}
-                />
-              </label>
+              <header className="login-header text-center">
+                <h1 className="login-title login-title--welcome">
+                  <span className="login-title-line">Hey Amoons,</span>
+                  <span className="login-title-line">
+                    Welcome back
+                  </span>
+                </h1>
 
-              <label className="auth-field">
-                <span>PIN / password</span>
-                <div className="auth-input-wrap">
-                  <input
-                    ref={pinRef}
-                    type={showPin ? "text" : "password"}
-                    name="pin"
-                    inputMode="numeric"
-                    autoComplete="current-password"
-                    placeholder="•••••"
-                    maxLength={PIN_LENGTH}
-                    value={pin}
-                    onChange={(event) =>
-                      setPin(event.target.value.replace(/\D/g, "").slice(0, PIN_LENGTH))
-                    }
-                    disabled={verifying}
-                    aria-invalid={Boolean(fieldErrors.pin)}
-                  />
-                  <button
-                    type="button"
-                    className="auth-reveal"
-                    aria-pressed={showPin}
-                    onClick={() => setShowPin((current) => !current)}
-                    disabled={verifying}
-                  >
-                    <EyeIcon off={showPin} />
-                    <span className="sr-only">{showPin ? "Hide PIN" : "Show PIN"}</span>
-                  </button>
-                </div>
-                {fieldErrors.pin ? <em className="auth-field-error">{fieldErrors.pin}</em> : null}
-              </label>
+                <p className="login-subtitle">
+                  <span className="login-subtitle-line" aria-hidden="true" />
+                  Enter your 5-digit PIN
+                  <span className="login-subtitle-line" aria-hidden="true" />
+                </p>
+              </header>
 
-              <div className="auth-row">
-                <label className="auth-check">
-                  <input
-                    type="checkbox"
-                    checked={remember}
-                    onChange={(event) => setRemember(event.target.checked)}
-                    disabled={verifying}
-                  />
-                  <span>Remember me</span>
-                </label>
+              <div
+                className="pin-row"
+                role="group"
+                aria-label={`PIN entry, ${pin.length} of ${PIN_LENGTH} digits entered`}
+              >
+                {Array.from({ length: PIN_LENGTH }).map((_, index) => {
+                  const filled = index < pin.length;
+                  const active = index === activeIndex && !verifying;
+
+                  return (
+                    <div
+                      key={index}
+                      className={[
+                        "pin-box",
+                        filled ? "pin-box--filled" : "",
+                        active ? "pin-box--active" : "",
+                      ]
+                        .filter(Boolean)
+                        .join(" ")}
+                    >
+                      {filled ? (
+                        showPin ? (
+                          <span className="pin-digit">{pin[index]}</span>
+                        ) : (
+                          <span className="pin-dot" />
+                        )
+                      ) : null}
+                    </div>
+                  );
+                })}
+              </div>
+
+              <div className="pin-tools">
                 <button
                   type="button"
-                  className="auth-link"
-                  onClick={() =>
-                    setError("Ask your manager to reset your staff PIN from Admin → Staff.")
-                  }
+                  className={`pin-reveal${showPin ? " pin-reveal--on" : ""}`}
+                  aria-pressed={showPin}
+                  onClick={() => setShowPin((current) => !current)}
+                  disabled={verifying}
                 >
-                  Forgot PIN?
+                  <RevealIcon off={showPin} />
+                  {showPin ? "Hide PIN" : "Show PIN"}
                 </button>
               </div>
 
-              {error ? (
-                <p className="auth-error" role="alert">
-                  <AlertIcon />
-                  <span>{error}</span>
-                </p>
-              ) : null}
+              <p
+                className={`pin-message${error ? " pin-message--visible" : ""}`}
+                role="alert"
+                aria-live="polite"
+              >
+                {error && <AlertIcon />}
+                <span className="pin-message-text">{error}</span>
+              </p>
 
-              <button type="submit" className="auth-submit" disabled={verifying}>
-                {verifying ? <span className="auth-spinner" aria-hidden="true" /> : null}
-                {verifying ? "Signing in…" : "Sign in"}
-              </button>
-            </form>
+              <div className={`keypad${verifying ? " keypad--busy" : ""}`}>
+                {KEYPAD_DIGITS.map((digit) => (
+                  <button
+                    key={digit}
+                    type="button"
+                    className="key"
+                    onClick={() => addDigit(digit)}
+                    disabled={verifying}
+                    aria-label={digit}
+                  >
+                    {digit}
+                  </button>
+                ))}
 
-            <p className="auth-footnote">
-              Existing PIN authentication is unchanged. Staff still sign in with their assigned 5-digit PIN.
-            </p>
-          </div>
-        </section>
+                <button
+                  type="button"
+                  className="key key--zero"
+                  onClick={() => addDigit("0")}
+                  disabled={verifying}
+                  aria-label="0"
+                >
+                  0
+                </button>
+
+                <button
+                  type="button"
+                  className="key key--action"
+                  onClick={removeDigit}
+                  disabled={verifying}
+                  aria-label="Backspace"
+                >
+                  <BackspaceIcon />
+                </button>
+              </div>
+            </div>
+          </section>
+        </div>
       </div>
     </main>
   );

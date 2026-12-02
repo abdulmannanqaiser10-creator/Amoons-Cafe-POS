@@ -11,6 +11,8 @@ import {
   AdState,
   AdFormModal,
   AdField,
+  AdToast,
+  useNotice,
 } from "../../components/admin/AdminUi";
 import OmModal from "../../components/orders/OmModal";
 import ConfirmDialog from "../../components/orders/ConfirmDialog";
@@ -21,8 +23,8 @@ import {
   BagIcon,
   ClockIcon,
   SearchIcon,
-  AlertIcon,
   TrashIcon,
+  EyeIcon,
 } from "../../components/Icons";
 import "./CafeInventory.css";
 
@@ -57,14 +59,39 @@ const emptyPurchase = () => ({
 
 const TABS = [
   { key: "dashboard", label: "Dashboard" },
-  { key: "ingredients", label: "Raw Materials" },
-  { key: "stock", label: "Stock" },
-  { key: "purchases", label: "Purchases" },
+  { key: "items", label: "Items" },
+  { key: "stock-in", label: "Stock In" },
+  { key: "stock-out", label: "Stock Out" },
   { key: "suppliers", label: "Suppliers" },
-  { key: "alerts", label: "Alerts" },
-  { key: "expiry", label: "Expiry" },
+  { key: "purchases", label: "Purchases" },
   { key: "reports", label: "Reports" },
 ];
+
+const TAB_KEYS = new Set(TABS.map((entry) => entry.key));
+
+const LEGACY_TAB_MAP = {
+  ingredients: "items",
+  alerts: "items",
+  expiry: "dashboard",
+  ledger: "reports",
+  stock: "stock-in",
+  "recipes-link": "dashboard",
+};
+
+function resolveTabFromUrl(tabParam, action) {
+  if (!tabParam) return { tab: "dashboard", legacy: false };
+  if (tabParam === "stock") {
+    const tab =
+      action === "out" || action === "adjust" ? "stock-out" : "stock-in";
+    return { tab, legacy: true };
+  }
+  const mapped = LEGACY_TAB_MAP[tabParam];
+  if (mapped) return { tab: mapped, legacy: true };
+  if (TAB_KEYS.has(tabParam)) return { tab: tabParam, legacy: false };
+  return { tab: "dashboard", legacy: Boolean(tabParam) };
+}
+
+const PAGE_SIZE = 10;
 
 const UNITS = ["kg", "g", "liter", "ml", "pcs"];
 const MOVE_REASONS = ["Opening", "Purchase", "StockIn", "StockOut", "Waste", "Adjustment", "Return"];
@@ -86,8 +113,9 @@ const emptyIngredient = () => ({
 function InventoryManagement({ onChanged }) {
   const [searchParams, setSearchParams] = useSearchParams();
   const tabParam = searchParams.get("tab");
-  const initialTab = TABS.some((entry) => entry.key === tabParam) ? tabParam : "dashboard";
-  const [tab, setTab] = useState(initialTab);
+  const urlAction = searchParams.get("action");
+  const initialResolved = resolveTabFromUrl(tabParam, urlAction);
+  const [tab, setTab] = useState(initialResolved.tab);
   const [searchDraft, setSearchDraft] = useState("");
   const [query, setQuery] = useState("");
   const [level, setLevel] = useState("");
@@ -115,14 +143,37 @@ function InventoryManagement({ onChanged }) {
   const [purchaseOpen, setPurchaseOpen] = useState(false);
   const [purchaseForm, setPurchaseForm] = useState(emptyPurchase());
   const [confirmAction, setConfirmAction] = useState(null);
+  const [ledger, setLedger] = useState([]);
+  const [ledgerReason, setLedgerReason] = useState("");
+  const [page, setPage] = useState(1);
+  const [ingPage, setIngPage] = useState(1);
+  const [categoryFilter, setCategoryFilter] = useState("");
+  const [sortKey, setSortKey] = useState("name");
+  const [sortDir, setSortDir] = useState("asc");
+  const [viewing, setViewing] = useState(null);
 
   const [saving, setSaving] = useState(false);
+  const [seedingDemo, setSeedingDemo] = useState(false);
   const [errors, setErrors] = useState("");
-  const [notice, setNotice] = useState("");
+  const { notice, notify } = useNotice();
 
   useEffect(() => {
-    const next = TABS.some((entry) => entry.key === tabParam) ? tabParam : "dashboard";
+    const { tab: next, legacy } = resolveTabFromUrl(tabParam, searchParams.get("action"));
     setTab(next);
+    if (tabParam === "alerts" || tabParam === "items-low" || searchParams.get("filter") === "low") {
+      setLevel("low");
+    }
+    if (tabParam === "ledger") {
+      setReportType("movements");
+    }
+    if (legacy && tabParam) {
+      const params = { tab: next };
+      if (next === "stock-in") params.action = "in";
+      if (next === "stock-out") params.action = "out";
+      if (next === "items" && tabParam === "alerts") params.filter = "low";
+      setSearchParams(params, { replace: true });
+    }
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- normalize legacy ?tab= values once
   }, [tabParam]);
 
   useEffect(() => {
@@ -130,32 +181,41 @@ function InventoryManagement({ onChanged }) {
     return () => clearTimeout(timer);
   }, [searchDraft]);
 
+  useEffect(() => {
+    setIngPage(1);
+  }, [query, level, categoryFilter, tab, sortKey, sortDir]);
+
   const selectTab = (key) => {
     const moduleKey = String(key || "dashboard");
+    setPage(1);
+    setIngPage(1);
+    if (moduleKey === "items-low") {
+      setTab("items");
+      setLevel("low");
+      setSearchParams({ tab: "items", filter: "low" }, { replace: true });
+      return;
+    }
     if (moduleKey === "stock-in") {
-      setTab("stock");
-      setSearchParams({ tab: "stock", action: "in" }, { replace: true });
+      setTab("stock-in");
       setLevel("");
+      setSearchParams({ tab: "stock-in", action: "in" }, { replace: true });
       return;
     }
     if (moduleKey === "stock-out") {
-      setTab("stock");
-      setSearchParams({ tab: "stock", action: "out" }, { replace: true });
+      setTab("stock-out");
       setLevel("");
-      return;
-    }
-    if (moduleKey === "adjustment") {
-      setTab("stock");
-      setSearchParams({ tab: "stock", action: "adjust" }, { replace: true });
-      setLevel("");
+      setSearchParams({ tab: "stock-out", action: "out" }, { replace: true });
       return;
     }
     setTab(moduleKey);
-    if (moduleKey === "dashboard") {
+    if (moduleKey === "items") {
+      setLevel("");
+      setSearchParams({ tab: "items" }, { replace: true });
+    } else if (moduleKey === "dashboard") {
+      setLevel("");
       setSearchParams({}, { replace: true });
-    } else if (moduleKey === "alerts") {
-      setLevel("low");
-      setSearchParams({ tab: "alerts" }, { replace: true });
+    } else if (moduleKey === "reports") {
+      setSearchParams({ tab: "reports" }, { replace: true });
     } else {
       setSearchParams({ tab: moduleKey }, { replace: true });
     }
@@ -164,21 +224,34 @@ function InventoryManagement({ onChanged }) {
   const openModule = (key) => selectTab(key);
 
   const load = useCallback(async () => {
-    const [dashboard, ingredients, suppliers, purchases, report] = await Promise.all([
-      adminApi.ingredients.dashboard(),
-      adminApi.ingredients.list(
-        query || level ? { q: query || undefined, level: level || undefined } : undefined
-      ),
-      adminApi.suppliers.list(),
-      adminApi.purchases.list(),
-      tab === "reports"
-        ? adminApi.ingredients.report({
-            type: reportType,
-            dateFrom: dateFrom || undefined,
-            dateTo: dateTo || undefined,
-          })
-        : Promise.resolve(null),
-    ]);
+    const [dashboard, ingredients, suppliers, purchases, report, ledgerData] =
+      await Promise.all([
+        adminApi.ingredients.dashboard(),
+        adminApi.ingredients.list(
+          query || level ? { q: query || undefined, level: level || undefined } : undefined
+        ),
+        adminApi.suppliers.list(),
+        adminApi.purchases.list(),
+        tab === "reports"
+          ? adminApi.ingredients.report({
+              type: reportType,
+              dateFrom: dateFrom || undefined,
+              dateTo: dateTo || undefined,
+            })
+          : Promise.resolve(null),
+        tab === "reports" && reportType === "movements"
+          ? adminApi.ingredients.ledger({
+              q: query || undefined,
+              reason: ledgerReason || undefined,
+              dateFrom: dateFrom || undefined,
+              dateTo: dateTo || undefined,
+              limit: 200,
+            })
+          : Promise.resolve(null),
+      ]);
+
+    if (ledgerData) setLedger(ledgerData.movements || []);
+    else if (tab !== "reports" || reportType !== "movements") setLedger([]);
 
     return {
       dashboard,
@@ -189,8 +262,9 @@ function InventoryManagement({ onChanged }) {
       suppliers: suppliers.suppliers || [],
       purchases: purchases.purchases || [],
       report,
+      ledger: ledgerData?.movements || [],
     };
-  }, [query, level, tab, reportType, dateFrom, dateTo]);
+  }, [query, level, tab, reportType, dateFrom, dateTo, ledgerReason]);
 
   const { data, status, error, reload } = useResource(load);
   const summary = data?.dashboard?.summary || {
@@ -207,22 +281,41 @@ function InventoryManagement({ onChanged }) {
   const suppliers = data?.suppliers || [];
   const purchases = data?.purchases || [];
   const units = data?.units || UNITS;
-  const reasons = data?.reasons || MOVE_REASONS;
   const report = data?.report;
-  const expiryItems = items.filter((item) => {
-    if (!item.expiryDate) return false;
+  const stockAction =
+    tab === "stock-in" ? "in" : tab === "stock-out" ? "out" : searchParams.get("action");
+
+  const itemExpiringSoon = (item, withinDays = 7) => {
+    if (!item?.expiryDate) return false;
     const days =
       (new Date(item.expiryDate).getTime() - Date.now()) / (1000 * 60 * 60 * 24);
-    return days <= 30;
-  });
-  const stockAction = searchParams.get("action");
+    return days >= 0 && days <= withinDays;
+  };
 
-  const sync = async (message) => {
+  const sync = async (message, tone = "success") => {
     await reload();
     if (onChanged) await onChanged();
-    if (message) {
-      setNotice(message);
-      setTimeout(() => setNotice(""), 3500);
+    if (message) notify(tone, message);
+  };
+
+  const loadSampleData = async () => {
+    setSeedingDemo(true);
+    setErrors("");
+    try {
+      const result = await adminApi.ingredients.seedDemo();
+      const parts = [
+        result.message,
+        result.stats
+          ? `${result.stats.ingredientsCreated} ingredients, ${result.stats.recipesCreated} recipes added.`
+          : null,
+      ].filter(Boolean);
+      await sync(parts.join(" "), "success");
+    } catch (err) {
+      const message =
+        err?.response?.data?.message || err?.message || "Could not load sample data.";
+      notify("error", message);
+    } finally {
+      setSeedingDemo(false);
     }
   };
 
@@ -269,7 +362,10 @@ function InventoryManagement({ onChanged }) {
         expiryDate: form.expiryDate || null,
         notes: form.notes.trim(),
       };
-      if (!payload.name) throw new Error("Ingredient name is required.");
+      if (!payload.name) throw new Error("Name is required.");
+      if (Number(payload.minStock) < 0) throw new Error("Low-stock threshold cannot be negative.");
+      if (Number(payload.purchasePrice) < 0) throw new Error("Price cannot be negative.");
+      if (!editing && Number(form.quantity) < 0) throw new Error("Quantity cannot be negative.");
       if (editing) {
         await adminApi.ingredients.update(editing.id, payload);
       } else {
@@ -324,9 +420,9 @@ function InventoryManagement({ onChanged }) {
       reason = "StockIn";
     } else if (mode === "out") {
       quantity = -Math.abs(raw);
-      reason = adjustForm.reason === "Waste" ? "Waste" : "StockOut";
-    } else if (mode === "adjust") {
-      reason = "Adjustment";
+      const r = adjustForm.reason;
+      reason =
+        r === "Waste" || r === "Adjustment" || r === "StockOut" ? r : "StockOut";
     }
 
     setSaving(true);
@@ -507,6 +603,99 @@ function InventoryManagement({ onChanged }) {
     [items]
   );
 
+  const categoryOptions = useMemo(() => {
+    const fromApi = data?.categories;
+    if (Array.isArray(fromApi) && fromApi.length) return fromApi;
+    return [...new Set(items.map((row) => row.category).filter(Boolean))].sort();
+  }, [data?.categories, items]);
+
+  const ingredientRows = useMemo(() => {
+    let rows = items;
+    if (level === "low") {
+      rows = rows.filter((row) => row.level === "Low" || row.level === "Out");
+    } else if (level === "out") {
+      rows = rows.filter((row) => row.level === "Out");
+    }
+    if (categoryFilter) {
+      rows = rows.filter((row) => row.category === categoryFilter);
+    }
+    return rows;
+  }, [items, level, categoryFilter]);
+
+  const sortedIngredientRows = useMemo(() => {
+    const rows = [...ingredientRows];
+    const dir = sortDir === "asc" ? 1 : -1;
+    const levelOrder = { Out: 0, Low: 1, OK: 2, High: 3 };
+
+    rows.sort((a, b) => {
+      let av;
+      let bv;
+      switch (sortKey) {
+        case "quantity":
+        case "purchasePrice":
+        case "minStock":
+          av = Number(a[sortKey]) || 0;
+          bv = Number(b[sortKey]) || 0;
+          break;
+        case "createdAt":
+          av = a.createdAt ? new Date(a.createdAt).getTime() : 0;
+          bv = b.createdAt ? new Date(b.createdAt).getTime() : 0;
+          break;
+        case "level":
+          av = levelOrder[a.level] ?? 99;
+          bv = levelOrder[b.level] ?? 99;
+          break;
+        default:
+          av = String(a[sortKey] ?? "").toLowerCase();
+          bv = String(b[sortKey] ?? "").toLowerCase();
+      }
+      if (av < bv) return -1 * dir;
+      if (av > bv) return 1 * dir;
+      return 0;
+    });
+    return rows;
+  }, [ingredientRows, sortKey, sortDir]);
+
+  const ingTotalPages = Math.max(1, Math.ceil(sortedIngredientRows.length / PAGE_SIZE));
+  const ingPageSafe = Math.min(Math.max(1, ingPage), ingTotalPages);
+  const pagedIngredients = sortedIngredientRows.slice(
+    (ingPageSafe - 1) * PAGE_SIZE,
+    ingPageSafe * PAGE_SIZE
+  );
+
+  const toggleIngredientSort = (key) => {
+    if (sortKey === key) {
+      setSortDir((dir) => (dir === "asc" ? "desc" : "asc"));
+    } else {
+      setSortKey(key);
+      setSortDir("asc");
+    }
+  };
+
+  const renderSortHeader = (label, key) => (
+    <th scope="col">
+      <button
+        type="button"
+        className={`inv-th-sort${sortKey === key ? " is-active" : ""}`}
+        onClick={() => toggleIngredientSort(key)}
+      >
+        {label}
+        {sortKey === key ? (
+          <span className="inv-th-sort-mark" aria-hidden="true">
+            {sortDir === "asc" ? "↑" : "↓"}
+          </span>
+        ) : null}
+      </button>
+    </th>
+  );
+
+  const stockStatus = (item) => {
+    if (itemExpiringSoon(item, 7)) return { label: "Expiring", tone: "amber" };
+    if (item.level === "Out") return { label: "Out", tone: "red" };
+    if (item.level === "Low") return { label: "Low", tone: "amber" };
+    return { label: "In Stock", tone: "green" };
+  };
+
   if (status !== "ready") {
     return (
       <div className="ad-page ad-page--inventory">
@@ -528,7 +717,7 @@ function InventoryManagement({ onChanged }) {
         <AdRefresh onClick={reload} busy={false} />
       </div>
 
-      {notice ? <div className="ad-toast ad-toast--success" role="status">{notice}</div> : null}
+      <AdToast notice={notice} />
       {errors && !formOpen && !adjusting && !supplierFormOpen && !purchaseOpen ? (
         <p className="ad-error-text">{errors}</p>
       ) : null}
@@ -572,87 +761,47 @@ function InventoryManagement({ onChanged }) {
             purchases={purchases}
             items={items}
             onOpenModule={openModule}
+            onAddItem={openCreate}
+            onSeedDemo={loadSampleData}
+            seedingDemo={seedingDemo}
           />
         )
       ) : null}
 
-      {tab === "expiry" ? (
-        <AdPanel title="Expiry Management" sub={`${expiryItems.length} near-expiry or expired items`}>
-          {expiryItems.length === 0 ? (
-            <div className="ad-empty-state ad-empty-state--compact">
-              <div className="ad-empty-icon" aria-hidden="true"><ClockIcon /></div>
-              <h3>No upcoming expiries</h3>
-              <p>Set expiry dates on raw materials to track them here.</p>
-            </div>
-          ) : (
-            <div className="ad-table-wrap">
-              <table className="ad-table">
-                <thead>
-                  <tr>
-                    <th>Ingredient</th>
-                    <th>Stock</th>
-                    <th>Expiry</th>
-                    <th>Status</th>
-                    <th />
-                  </tr>
-                </thead>
-                <tbody>
-                  {expiryItems.map((item) => {
-                    const days =
-                      (new Date(item.expiryDate).getTime() - Date.now()) /
-                      (1000 * 60 * 60 * 24);
-                    const expired = days < 0;
-                    return (
-                      <tr key={item.id}>
-                        <td data-label="Ingredient"><strong>{item.name}</strong></td>
-                        <td data-label="Stock">{item.quantity} {item.unit}</td>
-                        <td data-label="Expiry">{String(item.expiryDate).slice(0, 10)}</td>
-                        <td data-label="Status">
-                          <span className={`ad-badge ad-badge--${expired ? "red" : "amber"}`}>
-                            {expired ? "Expired" : "Expiring soon"}
-                          </span>
-                        </td>
-                        <td className="ad-row-actions">
-                          <button type="button" className="ad-icon-btn" title="Edit" onClick={() => openEdit(item)}>
-                            <EditIcon />
-                          </button>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </AdPanel>
-      ) : null}
-
-      {tab === "ingredients" || tab === "stock" || tab === "alerts" ? (
-        <>
-          {tab === "ingredients" ? (
-            <div className="ad-toolbar">
-              <Link className="om-btn om-btn--ghost" to="/admin/recipes">
-                Manage recipes →
-              </Link>
+      {tab === "items" || tab === "stock-in" || tab === "stock-out" ? (
+        <section className="inv-section">
+          {tab === "items" ? (
+            <div className="ad-toolbar inv-toolbar-primary">
+              <button type="button" className="om-btn om-btn--primary" onClick={openCreate}>
+                <PlusIcon className="om-btn-icon" /> Add Item
+              </button>
               <button
                 type="button"
                 className="om-btn om-btn--ghost"
                 onClick={() =>
                   downloadCsv(
-                    "ingredients.csv",
-                    ["Name", "Category", "SKU", "Stock", "Unit", "Min", "Buy", "Sell", "Supplier", "Level", "Recipes"],
-                    items.map((item) => [
+                    "items.csv",
+                    [
+                      "Name",
+                      "Category",
+                      "Unit",
+                      "Stock",
+                      "Min stock",
+                      "Unit cost",
+                      "Supplier",
+                      "Expiry",
+                      "Status",
+                    ],
+                    sortedIngredientRows.map((item) => [
                       item.name,
                       item.category,
-                      item.sku || "",
-                      item.quantity,
                       item.unit,
+                      item.quantity,
                       item.minStock,
                       item.purchasePrice,
-                      item.sellingPrice,
                       item.supplierName || "",
-                      item.level,
-                      item.recipeCount || 0,
+                      item.expiryDate ? String(item.expiryDate).slice(0, 10) : "",
+                      stockStatus(item).label,
                     ])
                   )
                 }
@@ -661,144 +810,252 @@ function InventoryManagement({ onChanged }) {
               </button>
             </div>
           ) : null}
-          {tab === "stock" && (stockAction === "in" || stockAction === "out" || stockAction === "adjust") ? (
-            <p className="ad-page-intro-copy inv-flow-hint">
-              {stockAction === "in"
-                ? "Stock In — choose an ingredient and record received quantity, invoice, and expiry."
-                : stockAction === "out"
-                  ? "Stock Out — record usage or wastage with a reason."
-                  : "Stock Adjustment — correct damaged, expired, or missing stock."}
+
+          {tab === "stock-in" ? (
+            <p className="inv-flow-hint">
+              Stock In — pick an item, enter received quantity, optional invoice and expiry date.
             </p>
           ) : null}
+          {tab === "stock-out" ? (
+            <p className="inv-flow-hint">
+              Stock Out — record wastage, damage, usage, or corrections. Choose a reason for each move.
+            </p>
+          ) : null}
+
+          <div className="inv-filters crd-toolbar">
+            <label className="ad-search">
+              <SearchIcon />
+              <input
+                value={searchDraft}
+                onChange={(event) => setSearchDraft(event.target.value)}
+                placeholder="Search by name, SKU, or supplier…"
+                aria-label="Search ingredients"
+              />
+            </label>
+            <select
+              className="ad-select"
+              value={level}
+              onChange={(event) => setLevel(event.target.value)}
+              aria-label="Filter by stock level"
+            >
+              <option value="">All levels</option>
+              <option value="low">Low stock</option>
+              <option value="out">Out of stock</option>
+            </select>
+            <select
+              className="ad-select"
+              value={categoryFilter}
+              onChange={(event) => setCategoryFilter(event.target.value)}
+              aria-label="Filter by category"
+            >
+              <option value="">All categories</option>
+              {categoryOptions.map((cat) => (
+                <option key={cat} value={cat}>
+                  {cat}
+                </option>
+              ))}
+            </select>
+            <select
+              className="ad-select inv-sort-select"
+              value={`${sortKey}:${sortDir}`}
+              onChange={(event) => {
+                const [key, dir] = event.target.value.split(":");
+                setSortKey(key);
+                setSortDir(dir);
+              }}
+              aria-label="Sort ingredients"
+            >
+              <option value="name:asc">Name (A–Z)</option>
+              <option value="name:desc">Name (Z–A)</option>
+              <option value="quantity:desc">Quantity (high–low)</option>
+              <option value="quantity:asc">Quantity (low–high)</option>
+              <option value="purchasePrice:desc">Price (high–low)</option>
+              <option value="createdAt:desc">Date added (newest)</option>
+              <option value="level:asc">Level (critical first)</option>
+            </select>
+            {tab === "items" ? null : (
+              <button type="button" className="om-btn om-btn--primary" onClick={openCreate}>
+                <PlusIcon className="om-btn-icon" /> Add Item
+              </button>
+            )}
+          </div>
+
           <AdPanel
             title={
-              tab === "alerts"
-                ? `Low / out of stock (${lowItems.length})`
-                : tab === "stock"
-                  ? stockAction === "in"
-                    ? "Stock In"
-                    : stockAction === "out"
-                      ? "Stock Out"
-                      : stockAction === "adjust"
-                        ? "Stock Adjustment"
-                        : "Stock management"
-                  : "Raw Materials / Ingredients"
+              tab === "stock-in"
+                ? "Receive stock"
+                : tab === "stock-out"
+                  ? "Stock out / waste"
+                  : "Raw materials"
             }
-            sub={`${(tab === "alerts" ? lowItems : items).length} shown`}
-            actions={
-              <div className="ad-toolbar ad-toolbar--inline">
-                <label className="ad-search">
-                  <SearchIcon />
-                  <input
-                    value={searchDraft}
-                    onChange={(event) => setSearchDraft(event.target.value)}
-                    placeholder="Search ingredients…"
-                    aria-label="Search ingredients"
-                  />
-                </label>
-                <select
-                  className="ad-select"
-                  value={level}
-                  onChange={(event) => setLevel(event.target.value)}
-                  aria-label="Filter by stock level"
-                >
-                  <option value="">All levels</option>
-                  <option value="low">Low stock</option>
-                  <option value="out">Out of stock</option>
-                </select>
-                <button type="button" className="om-btn om-btn--primary" onClick={openCreate}>
-                  <PlusIcon className="om-btn-icon" /> Add ingredient
-                </button>
-              </div>
-            }
+            sub={`${sortedIngredientRows.length} match · page ${ingPageSafe} of ${ingTotalPages}`}
           >
-            {(tab === "alerts" ? lowItems : items).length === 0 ? (
+            {sortedIngredientRows.length === 0 ? (
               <div className="ad-empty-state ad-empty-state--compact">
                 <div className="ad-empty-icon" aria-hidden="true"><BagIcon /></div>
-                <h3>No ingredients match</h3>
-                <p>Try another search, clear filters, or add a new ingredient.</p>
+                <h3>No items match</h3>
+                <p>Try another search, clear filters, or add a new item.</p>
                 <button type="button" className="om-btn om-btn--primary" onClick={openCreate}>
-                  <PlusIcon className="om-btn-icon" /> Add ingredient
+                  <PlusIcon className="om-btn-icon" /> Add Item
                 </button>
               </div>
             ) : (
-              <div className="ad-table-wrap">
-                <table className="ad-table">
-                  <thead>
-                    <tr>
-                      <th>Name</th>
-                      <th>Category</th>
-                      <th>SKU</th>
-                      <th>Stock</th>
-                      <th>Min</th>
-                      <th>Buy</th>
-                      <th>Sell</th>
-                      <th>Supplier</th>
-                      {tab === "ingredients" ? <th>Recipes</th> : null}
-                      <th>Level</th>
-                      <th />
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {(tab === "alerts" ? lowItems : items).map((item) => (
-                      <tr key={item.id}>
-                        <td data-label="Name"><strong>{item.name}</strong></td>
-                        <td data-label="Category">{item.category}</td>
-                        <td data-label="SKU">{item.sku || "—"}</td>
-                        <td data-label="Stock">{item.quantity} {item.unit}</td>
-                        <td data-label="Min">{item.minStock}</td>
-                        <td data-label="Buy">{formatMoney(item.purchasePrice)}</td>
-                        <td data-label="Sell">{formatMoney(item.sellingPrice)}</td>
-                        <td data-label="Supplier">{item.supplierName || "—"}</td>
-                        {tab === "ingredients" ? (
-                          <td data-label="Recipes">
-                            {item.recipeCount > 0 ? (
-                              <Link className="ad-panel-link" to="/admin/recipes">
-                                {item.recipeCount} linked
-                              </Link>
-                            ) : (
-                              <span className="ad-muted">—</span>
-                            )}
+              <>
+                <div className="crd-table-wrap">
+                  <table className="crd-table ad-table">
+                    <thead>
+                      <tr>
+                        {renderSortHeader("Name", "name")}
+                        {renderSortHeader("Category", "category")}
+                        <th scope="col">Unit</th>
+                        {renderSortHeader("Stock", "quantity")}
+                        {renderSortHeader("Min stock", "minStock")}
+                        {renderSortHeader("Unit cost", "purchasePrice")}
+                        <th scope="col">Supplier</th>
+                        <th scope="col">Expiry</th>
+                        <th scope="col">Status</th>
+                        <th scope="col">Actions</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {pagedIngredients.map((item) => (
+                        <tr
+                          key={item.id}
+                          className={
+                            item.level === "Out" || item.level === "Low" ? "inv-row--alert" : ""
+                          }
+                        >
+                          <td data-label="Name">
+                            <strong>{item.name}</strong>
+                            {tab === "items" && item.recipeCount > 0 ? (
+                              <p className="ad-muted inv-subline">
+                                <Link className="ad-panel-link" to="/admin/recipes">
+                                  {item.recipeCount} recipe{item.recipeCount === 1 ? "" : "s"}
+                                </Link>
+                              </p>
+                            ) : null}
+                            {item.sku ? <p className="ad-muted inv-subline">SKU {item.sku}</p> : null}
                           </td>
-                        ) : null}
-                        <td data-label="Level">
-                          <span className={`ad-badge ad-badge--${item.level === "Out" ? "red" : item.level === "Low" ? "amber" : "green"}`}>
-                            {item.level}
-                          </span>
-                        </td>
-                        <td className="ad-row-actions">
+                          <td data-label="Category">{item.category}</td>
+                          <td data-label="Unit">{item.unit}</td>
+                          <td data-label="Stock">{item.quantity}</td>
+                          <td data-label="Min stock">{item.minStock}</td>
+                          <td data-label="Unit cost">{formatMoney(item.purchasePrice)}</td>
+                          <td data-label="Supplier">{item.supplierName || "—"}</td>
+                          <td data-label="Expiry">
+                            {item.expiryDate ? String(item.expiryDate).slice(0, 10) : "—"}
+                          </td>
+                          <td data-label="Status">
+                            {(() => {
+                              const status = stockStatus(item);
+                              return (
+                                <span
+                                  className={`ad-badge inv-level-badge ad-badge--${status.tone}`}
+                                >
+                                  {status.label}
+                                </span>
+                              );
+                            })()}
+                          </td>
+                          <td className="ad-row-actions" data-label="Actions">
+                            <button
+                              type="button"
+                              className="ad-icon-btn"
+                              title="View details"
+                              onClick={() => setViewing(item)}
+                            >
+                              <EyeIcon />
+                            </button>
+                            {tab === "stock-in" || tab === "stock-out" ? (
+                              <button
+                                type="button"
+                                className="ad-icon-btn"
+                                title={stockAction === "in" ? "Stock in" : "Stock out"}
+                                onClick={() => openAdjust(item)}
+                              >
+                                <BagIcon />
+                              </button>
+                            ) : null}
+                            <button
+                              type="button"
+                              className="ad-icon-btn"
+                              title="History"
+                              onClick={() => openHistory(item)}
+                            >
+                              <ClockIcon />
+                            </button>
+                            <button
+                              type="button"
+                              className="ad-icon-btn"
+                              title="Edit"
+                              onClick={() => openEdit(item)}
+                            >
+                              <EditIcon />
+                            </button>
+                            <button
+                              type="button"
+                              className="ad-icon-btn"
+                              title="Delete"
+                              onClick={() => removeIngredient(item)}
+                            >
+                              <TrashIcon />
+                            </button>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+                <div className="crd-pager">
+                  <span>
+                    Showing {(ingPageSafe - 1) * PAGE_SIZE + 1} to{" "}
+                    {Math.min(ingPageSafe * PAGE_SIZE, sortedIngredientRows.length)} of{" "}
+                    {sortedIngredientRows.length} items
+                  </span>
+                  <div className="crd-pager-btns">
+                    <button
+                      type="button"
+                      disabled={ingPageSafe <= 1}
+                      onClick={() => setIngPage((current) => Math.max(1, current - 1))}
+                    >
+                      Previous
+                    </button>
+                    {Array.from({ length: ingTotalPages }, (_, index) => index + 1)
+                      .filter(
+                        (num) =>
+                          num === 1 ||
+                          num === ingTotalPages ||
+                          Math.abs(num - ingPageSafe) <= 2
+                      )
+                      .map((num, idx, arr) => (
+                        <span key={num} className="inv-pager-num">
+                          {idx > 0 && arr[idx - 1] !== num - 1 ? (
+                            <span className="inv-pager-ellipsis">…</span>
+                          ) : null}
                           <button
                             type="button"
-                            className="ad-icon-btn"
-                            title={
-                              stockAction === "in"
-                                ? "Stock in"
-                                : stockAction === "out"
-                                  ? "Stock out"
-                                  : "Adjust stock"
-                            }
-                            onClick={() => openAdjust(item)}
+                            className={num === ingPageSafe ? "is-on" : ""}
+                            onClick={() => setIngPage(num)}
                           >
-                            <BagIcon />
+                            {num}
                           </button>
-                          <button type="button" className="ad-icon-btn" title="History" onClick={() => openHistory(item)}>
-                            <ClockIcon />
-                          </button>
-                          <button type="button" className="ad-icon-btn" title="Edit" onClick={() => openEdit(item)}>
-                            <EditIcon />
-                          </button>
-                          <button type="button" className="ad-icon-btn" title="Delete" onClick={() => removeIngredient(item)}>
-                            <TrashIcon />
-                          </button>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
+                        </span>
+                      ))}
+                    <button
+                      type="button"
+                      disabled={ingPageSafe >= ingTotalPages}
+                      onClick={() =>
+                        setIngPage((current) => Math.min(ingTotalPages, current + 1))
+                      }
+                    >
+                      Next
+                    </button>
+                  </div>
+                </div>
+              </>
             )}
           </AdPanel>
-        </>
+        </section>
       ) : null}
 
       {tab === "suppliers" ? (
@@ -969,7 +1226,7 @@ function InventoryManagement({ onChanged }) {
       {tab === "reports" ? (
         <AdPanel
           title="Inventory reports"
-          sub="Filter by type and date, then export CSV"
+          sub="Current stock, movements, low stock, and valuation"
           actions={
             <button type="button" className="om-btn om-btn--ghost" onClick={exportCsv}>
               Export CSV
@@ -978,25 +1235,84 @@ function InventoryManagement({ onChanged }) {
         >
           <div className="ad-toolbar">
             <select value={reportType} onChange={(event) => setReportType(event.target.value)}>
-              <option value="current">Current inventory</option>
+              <option value="current">Current stock</option>
               <option value="low">Low stock</option>
               <option value="movements">Stock movements</option>
-              <option value="consumption">Ingredient consumption</option>
-              <option value="wastage">Wastage</option>
-              <option value="valuation">Inventory valuation</option>
+              <option value="valuation">Valuation</option>
             </select>
             <input type="date" value={dateFrom} onChange={(event) => setDateFrom(event.target.value)} />
             <input type="date" value={dateTo} onChange={(event) => setDateTo(event.target.value)} />
+            {reportType === "movements" ? (
+              <select
+                className="ad-select"
+                value={ledgerReason}
+                onChange={(event) => setLedgerReason(event.target.value)}
+                aria-label="Movement type"
+              >
+                <option value="">All types</option>
+                {MOVE_REASONS.map((reason) => (
+                  <option key={reason} value={reason}>
+                    {reason}
+                  </option>
+                ))}
+                <option value="Sale">Sale</option>
+              </select>
+            ) : null}
             <AdRefresh onClick={reload} />
           </div>
+          <p className="inv-flow-hint inv-flow-hint--inline">
+            Pick a report type and date range. Movements include stock in, out, waste, and purchases.
+          </p>
           {reportType === "valuation" && report?.total != null ? (
             <p className="ad-panel-sub">Total value: {formatMoney(report.total)}</p>
           ) : null}
-          {!report?.rows?.length ? (
+          {reportType === "movements" && ledger.length > 0 ? (
+            <div className="crd-table-wrap" style={{ marginBottom: 16 }}>
+              <table className="crd-table ad-table">
+                <thead>
+                  <tr>
+                    <th>Date</th>
+                    <th>Item</th>
+                    <th>Type</th>
+                    <th>Qty</th>
+                    <th>Before</th>
+                    <th>After</th>
+                    <th>Reference</th>
+                    <th>User</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {ledger.slice(0, PAGE_SIZE * page).map((row) => (
+                    <tr key={row.id}>
+                      <td>{formatDateTime(row.createdAt)}</td>
+                      <td>
+                        <strong>{row.ingredientName}</strong>
+                        <div className="ad-muted">{row.unit}</div>
+                      </td>
+                      <td>{row.reason}</td>
+                      <td>{row.quantity > 0 ? `+${row.quantity}` : row.quantity}</td>
+                      <td>{row.quantityBefore ?? "—"}</td>
+                      <td>{row.quantityAfter ?? "—"}</td>
+                      <td>{row.reference || row.note || "—"}</td>
+                      <td>{row.performedByName || "—"}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              {ledger.length > PAGE_SIZE * page ? (
+                <div className="crd-pager">
+                  <button type="button" className="om-btn om-btn--ghost" onClick={() => setPage((p) => p + 1)}>
+                    Load more movements
+                  </button>
+                </div>
+              ) : null}
+            </div>
+          ) : null}
+          {!report?.rows?.length && !(reportType === "movements" && ledger.length) ? (
             <p className="ad-blank">No rows for this report.</p>
-          ) : (
-            <div className="ad-table-wrap">
-              <table className="ad-table">
+          ) : report?.rows?.length ? (
+            <div className="crd-table-wrap">
+              <table className="crd-table ad-table">
                 <thead>
                   <tr>
                     {Object.keys(report.rows[0]).map((key) => (
@@ -1017,13 +1333,13 @@ function InventoryManagement({ onChanged }) {
                 </tbody>
               </table>
             </div>
-          )}
+          ) : null}
         </AdPanel>
       ) : null}
 
       {formOpen ? (
         <AdFormModal
-          title={editing ? `Edit ${editing.name}` : "Add ingredient"}
+          title={editing ? `Edit ${editing.name}` : "Add item"}
           onClose={() => setFormOpen(false)}
           onSubmit={(event) => {
             event?.preventDefault?.();
@@ -1049,15 +1365,25 @@ function InventoryManagement({ onChanged }) {
             </select>
           </AdField>
           {!editing ? (
-            <AdField label="Opening stock" htmlFor="ing-qty">
-              <input id="ing-qty" type="number" step="0.001" value={form.quantity} onChange={(e) => setForm((p) => ({ ...p, quantity: e.target.value }))} />
+            <AdField label="Quantity" htmlFor="ing-qty">
+              <input id="ing-qty" type="number" step="0.001" min="0" value={form.quantity} onChange={(e) => setForm((p) => ({ ...p, quantity: e.target.value }))} />
             </AdField>
-          ) : null}
-          <AdField label="Minimum stock" htmlFor="ing-min">
-            <input id="ing-min" type="number" step="0.001" value={form.minStock} onChange={(e) => setForm((p) => ({ ...p, minStock: e.target.value }))} />
+          ) : (
+            <AdField label="Quantity" htmlFor="ing-qty-readonly">
+              <input
+                id="ing-qty-readonly"
+                type="text"
+                readOnly
+                disabled
+                value={`${form.quantity} ${form.unit}`}
+              />
+            </AdField>
+          )}
+          <AdField label="Low-stock threshold" htmlFor="ing-min">
+            <input id="ing-min" type="number" step="0.001" min="0" value={form.minStock} onChange={(e) => setForm((p) => ({ ...p, minStock: e.target.value }))} />
           </AdField>
-          <AdField label="Purchase price" htmlFor="ing-price">
-            <input id="ing-price" type="number" step="0.01" value={form.purchasePrice} onChange={(e) => setForm((p) => ({ ...p, purchasePrice: e.target.value }))} />
+          <AdField label="Price" htmlFor="ing-price">
+            <input id="ing-price" type="number" step="0.01" min="0" value={form.purchasePrice} onChange={(e) => setForm((p) => ({ ...p, purchasePrice: e.target.value }))} />
           </AdField>
           <AdField label="Selling price" htmlFor="ing-sell">
             <input id="ing-sell" type="number" step="0.01" value={form.sellingPrice} onChange={(e) => setForm((p) => ({ ...p, sellingPrice: e.target.value }))} />
@@ -1076,7 +1402,89 @@ function InventoryManagement({ onChanged }) {
           <AdField label="Notes" htmlFor="ing-notes">
             <textarea id="ing-notes" rows={2} value={form.notes} onChange={(e) => setForm((p) => ({ ...p, notes: e.target.value }))} />
           </AdField>
+          {editing?.createdAt ? (
+            <AdField label="Date added" htmlFor="ing-created">
+              <input
+                id="ing-created"
+                type="text"
+                readOnly
+                disabled
+                value={formatDateTime(editing.createdAt)}
+              />
+            </AdField>
+          ) : null}
         </AdFormModal>
+      ) : null}
+
+      {viewing ? (
+        <OmModal
+          title={viewing.name}
+          onClose={() => setViewing(null)}
+          footer={
+            <>
+              <button type="button" className="om-btn om-btn--ghost" onClick={() => setViewing(null)}>
+                Close
+              </button>
+              <button
+                type="button"
+                className="om-btn om-btn--primary"
+                onClick={() => {
+                  const item = viewing;
+                  setViewing(null);
+                  openEdit(item);
+                }}
+              >
+                Edit ingredient
+              </button>
+            </>
+          }
+        >
+          <p style={{ marginBottom: 12 }}>
+            <span className={`ad-badge inv-level-badge ad-badge--${stockStatus(viewing).tone}`}>
+              {stockStatus(viewing).label}
+            </span>
+          </p>
+          <div className="woa-meta inv-detail-meta">
+            <div><span>Name</span><strong>{viewing.name}</strong></div>
+            <div><span>Category</span><strong>{viewing.category || "—"}</strong></div>
+            <div><span>Quantity</span><strong>{viewing.quantity} {viewing.unit}</strong></div>
+            <div><span>Unit</span><strong>{viewing.unit}</strong></div>
+            <div><span>Price</span><strong>{formatMoney(viewing.purchasePrice)}</strong></div>
+            <div><span>Supplier</span><strong>{viewing.supplierName || "—"}</strong></div>
+            <div><span>Low-stock threshold</span><strong>{viewing.minStock}</strong></div>
+            <div>
+              <span>Date added</span>
+              <strong>{viewing.createdAt ? formatDateTime(viewing.createdAt) : "—"}</strong>
+            </div>
+            {viewing.sku ? (
+              <div><span>SKU</span><strong>{viewing.sku}</strong></div>
+            ) : null}
+            {viewing.expiryDate ? (
+              <div>
+                <span>Expiry</span>
+                <strong>{String(viewing.expiryDate).slice(0, 10)}</strong>
+              </div>
+            ) : null}
+            {viewing.sellingPrice != null ? (
+              <div><span>Selling price</span><strong>{formatMoney(viewing.sellingPrice)}</strong></div>
+            ) : null}
+            {viewing.recipeCount > 0 ? (
+              <div>
+                <span>Recipes</span>
+                <strong>
+                  <Link className="ad-panel-link" to="/admin/recipes">
+                    {viewing.recipeCount} linked
+                  </Link>
+                </strong>
+              </div>
+            ) : null}
+          </div>
+          {viewing.notes ? (
+            <p className="ad-muted" style={{ marginTop: 12 }}>
+              <strong>Notes:</strong> {viewing.notes}
+            </p>
+          ) : null}
+        </OmModal>
       ) : null}
 
       {adjusting ? (
@@ -1086,9 +1494,7 @@ function InventoryManagement({ onChanged }) {
               ? `Stock In · ${adjusting.name}`
               : stockAction === "out"
                 ? `Stock Out · ${adjusting.name}`
-                : stockAction === "adjust"
-                  ? `Adjustment · ${adjusting.name}`
-                  : `Adjust ${adjusting.name}`
+                : `Adjust ${adjusting.name}`
           }
           onClose={() => setAdjusting(null)}
           onSubmit={(event) => {
@@ -1144,22 +1550,13 @@ function InventoryManagement({ onChanged }) {
               >
                 <option value="StockOut">Stock out</option>
                 <option value="Waste">Waste</option>
-                <option value="Return">Return</option>
+                <option value="Adjustment">Adjustment</option>
               </select>
+              <p className="ad-field-hint">Waste and adjustment reduce on-hand stock.</p>
             </AdField>
           ) : null}
-          {stockAction === "adjust" || !stockAction ? (
-            <AdField label="Reason" htmlFor="adj-reason">
-              <select
-                id="adj-reason"
-                value={adjustForm.reason}
-                onChange={(e) => setAdjustForm((p) => ({ ...p, reason: e.target.value }))}
-              >
-                {reasons.map((reason) => (
-                  <option key={reason} value={reason}>{reason}</option>
-                ))}
-              </select>
-            </AdField>
+          {stockAction === "in" ? (
+            <p className="ad-field-hint">Received quantity adds to current stock.</p>
           ) : null}
           <AdField label={stockAction === "out" ? "Reason note" : "Note"} htmlFor="adj-note">
             <input

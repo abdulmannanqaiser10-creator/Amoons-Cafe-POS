@@ -337,6 +337,10 @@ const STEPS = [
 
       ALTER TABLE recipes ADD COLUMN IF NOT EXISTS instructions TEXT;
       ALTER TABLE recipes ADD COLUMN IF NOT EXISTS is_active BOOLEAN NOT NULL DEFAULT true;
+      ALTER TABLE recipes ADD COLUMN IF NOT EXISTS category VARCHAR(80);
+      ALTER TABLE recipes ADD COLUMN IF NOT EXISTS prep_time_minutes INTEGER;
+      ALTER TABLE recipes ADD COLUMN IF NOT EXISTS servings INTEGER DEFAULT 1;
+      ALTER TABLE recipes ADD COLUMN IF NOT EXISTS image_url TEXT;
 
       CREATE TABLE IF NOT EXISTS recipe_ingredients (
         id                    SERIAL PRIMARY KEY,
@@ -405,6 +409,10 @@ const STEPS = [
         CONSTRAINT ingredient_movements_reason_check
           CHECK (reason IN ('Opening','Purchase','Sale','Return','Waste','Adjustment','StockIn','StockOut'))
       );
+
+      ALTER TABLE ingredient_movements ADD COLUMN IF NOT EXISTS quantity_before NUMERIC(14,3);
+      ALTER TABLE ingredient_movements ADD COLUMN IF NOT EXISTS quantity_after NUMERIC(14,3);
+      ALTER TABLE recipes ADD COLUMN IF NOT EXISTS selling_price NUMERIC(14,2);
 
       CREATE INDEX IF NOT EXISTS idx_ingredient_movements_item
         ON ingredient_movements (ingredient_id, created_at DESC);

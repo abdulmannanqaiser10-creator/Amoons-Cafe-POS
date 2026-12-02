@@ -16,11 +16,16 @@ const RECIPE_SQL = `
          r.notes,
          r.instructions,
          COALESCE(r.is_active, true) AS "isActive",
+         r.selling_price::float AS "sellingPriceOverride",
+         r.prep_time_minutes AS "prepTimeMinutes",
+         COALESCE(r.servings, 1)::int AS servings,
+         r.image_url AS "imageUrl",
          r.created_at AS "createdAt",
          r.updated_at AS "updatedAt",
          p.name AS "productName",
-         p.price::float AS "productPrice",
-         c.name AS category
+         p.price::float AS "menuPrice",
+         COALESCE(r.selling_price, p.price)::float AS "productPrice",
+         COALESCE(NULLIF(r.category, ''), c.name) AS category
     FROM recipes r
     JOIN products p ON p.id = r.product_id
     JOIN categories c ON c.id = p.category_id
@@ -72,19 +77,63 @@ function mapRecipe(row, ingredients = []) {
     productId: row.productId,
     productName: row.productName,
     productPrice,
+    menuPrice: Number(row.menuPrice) || productPrice,
+    sellingPriceOverride:
+      row.sellingPriceOverride == null ? null : Number(row.sellingPriceOverride),
     category: row.category,
     name: row.name,
     notes: row.notes || "",
     instructions: row.instructions || "",
     isActive: row.isActive !== false,
+    prepTimeMinutes: row.prepTimeMinutes == null ? null : Number(row.prepTimeMinutes),
+    servings: Number(row.servings) || 1,
+    imageUrl: row.imageUrl || "",
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
     ingredients: lines,
     estimatedCost,
     estimatedMargin,
     marginPercent,
-    costPerServing: estimatedCost,
+    costPerServing:
+      (Number(row.servings) || 1) > 0
+        ? round2(estimatedCost / (Number(row.servings) || 1))
+        : estimatedCost,
   };
+}
+
+function readRecipeMeta(body = {}) {
+  const category = text(body.category, 80);
+  const prepRaw = body.prepTimeMinutes ?? body.prepTime;
+  const prepTimeMinutes =
+    prepRaw === "" || prepRaw == null ? null : Math.trunc(Number(prepRaw));
+  const servingsRaw = body.servings;
+  const servings =
+    servingsRaw === "" || servingsRaw == null
+      ? 1
+      : Math.trunc(Number(servingsRaw));
+  let imageUrl = String(body.imageUrl ?? "").trim();
+  if (imageUrl.startsWith("data:")) {
+    const match = /^data:image\/(?:png|jpeg|webp|gif);base64,[A-Za-z0-9+/]+={0,2}$/i.test(
+      imageUrl
+    );
+    if (!match) return { error: "Image upload must be a PNG, JPEG, WebP, or GIF." };
+    if (imageUrl.length > 2_500_000) {
+      return { error: "Image is too large. Use a smaller file." };
+    }
+  } else if (imageUrl && !/^https?:\/\//i.test(imageUrl) && !imageUrl.startsWith("/")) {
+    return { error: "Image must be a URL or uploaded file." };
+  } else if (imageUrl.length > 2048) {
+    imageUrl = imageUrl.slice(0, 2048);
+  }
+
+  if (prepTimeMinutes != null && (!Number.isFinite(prepTimeMinutes) || prepTimeMinutes < 0)) {
+    return { error: "Prep time must be zero or greater." };
+  }
+  if (!Number.isFinite(servings) || servings < 1) {
+    return { error: "Servings must be at least 1." };
+  }
+
+  return { category, prepTimeMinutes, servings, imageUrl };
 }
 
 async function loadIngredients(recipeIds) {
@@ -239,13 +288,23 @@ exports.create = async (req, res) => {
     const notes = text(req.body?.notes, 500);
     const instructions = text(req.body?.instructions, 4000);
     const isActive = req.body?.isActive !== false;
+    const sellingPriceRaw = req.body?.sellingPrice;
+    const sellingPrice =
+      sellingPriceRaw === "" || sellingPriceRaw == null
+        ? null
+        : round2(Number(sellingPriceRaw));
+    const meta = readRecipeMeta(req.body);
     const normalized = normalizeIngredients(req.body?.ingredients);
 
     if (!Number.isInteger(productId) || productId < 1) {
       return badRequest(res, "Select a menu product for this recipe.");
     }
     if (!name) return badRequest(res, "Recipe name is required.");
+    if (meta.error) return badRequest(res, meta.error);
     if (normalized.error) return badRequest(res, normalized.error);
+    if (sellingPrice != null && (!Number.isFinite(sellingPrice) || sellingPrice < 0)) {
+      return badRequest(res, "Selling price must be zero or greater.");
+    }
 
     await client.query("BEGIN");
 
@@ -318,10 +377,23 @@ exports.create = async (req, res) => {
     }
 
     const created = await client.query(
-      `INSERT INTO recipes (product_id, name, notes, instructions, is_active)
-       VALUES ($1, $2, $3, $4, $5)
+      `INSERT INTO recipes
+         (product_id, name, notes, instructions, is_active, selling_price,
+          category, prep_time_minutes, servings, image_url)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
        RETURNING id`,
-      [productId, name, notes, instructions, isActive]
+      [
+        productId,
+        name,
+        notes,
+        instructions,
+        isActive,
+        sellingPrice,
+        meta.category || null,
+        meta.prepTimeMinutes,
+        meta.servings,
+        meta.imageUrl || null,
+      ]
     );
     const recipeId = created.rows[0].id;
 
@@ -372,15 +444,25 @@ exports.update = async (req, res) => {
     const notes = text(req.body?.notes, 500);
     const instructions = text(req.body?.instructions, 4000);
     const isActive = req.body?.isActive !== false;
+    const sellingPriceRaw = req.body?.sellingPrice;
+    const sellingPrice =
+      sellingPriceRaw === "" || sellingPriceRaw == null
+        ? null
+        : round2(Number(sellingPriceRaw));
     const productIdRaw = req.body?.productId;
     const productId =
       productIdRaw == null || productIdRaw === ""
         ? null
         : Math.trunc(Number(productIdRaw));
+    const meta = readRecipeMeta(req.body);
     const normalized = normalizeIngredients(req.body?.ingredients);
 
     if (!name) return badRequest(res, "Recipe name is required.");
+    if (meta.error) return badRequest(res, meta.error);
     if (normalized.error) return badRequest(res, normalized.error);
+    if (sellingPrice != null && (!Number.isFinite(sellingPrice) || sellingPrice < 0)) {
+      return badRequest(res, "Selling price must be zero or greater.");
+    }
     if (productId != null && (!Number.isInteger(productId) || productId < 1)) {
       return badRequest(res, "Select a valid menu product.");
     }
@@ -449,9 +531,26 @@ exports.update = async (req, res) => {
               notes = $3,
               instructions = $4,
               is_active = $5,
+              selling_price = $6,
+              category = $7,
+              prep_time_minutes = $8,
+              servings = $9,
+              image_url = $10,
               updated_at = now()
-        WHERE id = $6`,
-      [nextProductId, name, notes, instructions, isActive, id]
+        WHERE id = $11`,
+      [
+        nextProductId,
+        name,
+        notes,
+        instructions,
+        isActive,
+        sellingPrice,
+        meta.category || null,
+        meta.prepTimeMinutes,
+        meta.servings,
+        meta.imageUrl || null,
+        id,
+      ]
     );
     await client.query("DELETE FROM recipe_ingredients WHERE recipe_id = $1", [id]);
     for (const line of normalized.ingredients) {

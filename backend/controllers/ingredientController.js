@@ -495,6 +495,8 @@ exports.movements = async (req, res) => {
     const result = await db.query(
       `SELECT m.id,
               m.quantity::float AS quantity,
+              m.quantity_before::float AS "quantityBefore",
+              m.quantity_after::float AS "quantityAfter",
               m.reason,
               m.note,
               m.reference,
@@ -510,6 +512,60 @@ exports.movements = async (req, res) => {
       [id]
     );
     res.json({ movements: result.rows });
+  } catch (error) {
+    serverError(res, error);
+  }
+};
+
+/** Global stock ledger across all ingredients. */
+exports.ledger = async (req, res) => {
+  try {
+    const params = [];
+    const where = [];
+    if (req.query.q) {
+      params.push(`%${String(req.query.q).trim().toLowerCase()}%`);
+      where.push(`lower(i.name) LIKE $${params.length}`);
+    }
+    if (req.query.reason) {
+      params.push(String(req.query.reason));
+      where.push(`m.reason = $${params.length}`);
+    }
+    if (req.query.dateFrom) {
+      params.push(String(req.query.dateFrom));
+      where.push(`m.created_at >= $${params.length}::date`);
+    }
+    if (req.query.dateTo) {
+      params.push(String(req.query.dateTo));
+      where.push(`m.created_at < ($${params.length}::date + 1)`);
+    }
+    const limit = Math.min(Math.max(Number(req.query.limit) || 100, 1), 500);
+    const offset = Math.max(Number(req.query.offset) || 0, 0);
+    params.push(limit, offset);
+
+    const result = await db.query(
+      `SELECT m.id,
+              m.ingredient_id AS "ingredientId",
+              i.name AS "ingredientName",
+              i.unit,
+              m.quantity::float AS quantity,
+              m.quantity_before::float AS "quantityBefore",
+              m.quantity_after::float AS "quantityAfter",
+              m.reason,
+              m.note,
+              m.reference,
+              m.order_id AS "orderId",
+              m.purchase_id AS "purchaseId",
+              m.created_at AS "createdAt",
+              u.display_name AS "performedByName"
+         FROM ingredient_movements m
+         JOIN ingredients i ON i.id = m.ingredient_id
+         LEFT JOIN users u ON u.id = m.performed_by
+        ${where.length ? `WHERE ${where.join(" AND ")}` : ""}
+        ORDER BY m.created_at DESC
+        LIMIT $${params.length - 1} OFFSET $${params.length}`,
+      params
+    );
+    res.json({ movements: result.rows, limit, offset });
   } catch (error) {
     serverError(res, error);
   }
@@ -568,6 +624,40 @@ exports.report = async (req, res) => {
       );
       const total = rows.rows.reduce((sum, row) => sum + Number(row.value || 0), 0);
       return res.json({ type, rows: rows.rows, total: round2(total) });
+    }
+
+    if (type === "purchases" || type === "supplier") {
+      const params = [];
+      const where = [];
+      if (dateFrom) {
+        params.push(dateFrom);
+        where.push(`p.purchase_date >= $${params.length}::date`);
+      }
+      if (dateTo) {
+        params.push(dateTo);
+        where.push(`p.purchase_date <= $${params.length}::date`);
+      }
+      if (type === "supplier" && req.query.supplierId) {
+        params.push(Number(req.query.supplierId));
+        where.push(`p.supplier_id = $${params.length}`);
+      }
+      const rows = await db.query(
+        `SELECT p.id,
+                p.po_number AS "poNumber",
+                p.invoice_number AS "invoiceNumber",
+                p.purchase_date AS "purchaseDate",
+                p.status,
+                p.total_amount::float AS "totalAmount",
+                s.name AS "supplierName",
+                s.id AS "supplierId"
+           FROM purchases p
+           LEFT JOIN suppliers s ON s.id = p.supplier_id
+          ${where.length ? `WHERE ${where.join(" AND ")}` : ""}
+          ORDER BY p.purchase_date DESC, p.id DESC
+          LIMIT 500`,
+        params
+      );
+      return res.json({ type, rows: rows.rows });
     }
 
     const rows = await db.query(

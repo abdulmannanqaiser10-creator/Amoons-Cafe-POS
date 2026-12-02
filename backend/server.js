@@ -17,7 +17,11 @@ const app = express();
 
 if (!process.env.DATABASE_URL || !process.env.JWT_SECRET) {
   console.error("Missing DATABASE_URL or JWT_SECRET in backend/.env");
-  process.exit(1);
+  // On Vercel, never hard-exit the serverless process during module load —
+  // health/handlers should return 503 instead of crashing cold starts.
+  if (process.env.VERCEL !== "1") {
+    process.exit(1);
+  }
 }
 
 app.use(cors());

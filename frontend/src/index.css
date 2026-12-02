@@ -10,33 +10,99 @@
 
   /* Brand palette — Burgundy / Off-white / Light blue */
   --lex-white: #ffffff;
-  --lex-offwhite: #faf7f2;
+  --lex-offwhite: #faf7f5;
   --lex-panel: #ffffff;
-  --lex-sky: #5ba8db;
-  --lex-sky-soft: #e3f2fc;
-  --lex-sky-mid: #a9d6f5;
-  --lex-burgundy: #6d1a36;
-  --lex-burgundy-deep: #4a0f24;
-  --lex-burgundy-lift: #8e2a4c;
+  --lex-sky: #4a90d9;
+  --lex-sky-soft: #dcebfa;
+  --lex-sky-mid: #dcebfa;
+  --lex-burgundy: #7b1e3a;
+  --lex-burgundy-deep: #5a1229;
+  --lex-burgundy-lift: #9a2a4a;
   --lex-burgundy-soft: #f6e8ee;
-  --lex-blue: #e3f2fc;
+  --lex-blue: #dcebfa;
   --lex-ink: #2b2b2b;
-  --lex-muted: #6b6b6b;
-  --lex-border: #e8e2da;
-  --lex-success: #1f7a4d;
-  --lex-warning: #c9922a;
-  --lex-danger: #c0392b;
-  --lex-info: #5ba8db;
-  --lex-gold: #c9a227;
-  --lex-teal: #2a9d8f;
-  --lex-rose: #d4848c;
+  --lex-muted: #6b7280;
+  --lex-border: #e8e2de;
+  --lex-success: #16a34a;
+  --lex-warning: #f59e0b;
+  --lex-danger: #dc2626;
+  --lex-info: #4a90d9;
+  --lex-gold: #c9a24b;
+  --lex-teal: #2fa39a;
+  --lex-rose: #d9657f;
   --brand-clear: 176px;
   --brand-wave-h: clamp(104px, 16vh, 150px);
   --lex-font-scale: 1;
   --lex-font-family: Inter, "Segoe UI", "Helvetica Neue", Arial, sans-serif;
   --lex-font-display: "Playfair Display", Georgia, "Times New Roman", serif;
   --lex-radius: 14px;
-  --lex-shadow: 0 10px 30px rgba(74, 15, 36, 0.08);
+  --lex-shadow: 0 10px 30px rgba(90, 0, 22, 0.08);
+  --lex-fs-xs: 0.75rem;
+  --lex-fs-sm: 0.875rem;
+  --lex-fs-md: 0.95rem;
+  --lex-fs-lg: 1.125rem;
+  --lex-fs-xl: 1.35rem;
+  --lex-fs-2xl: 1.75rem;
+  --lex-fs-3xl: 2.25rem;
+}
+
+/* Tailwind v4 theme bridge — use brand tokens, avoid hardcoded colors */
+@theme {
+  --color-brand: #7b1e3a;
+  --color-brand-dark: #5a1229;
+  --color-brand-light: #9a2a4a;
+  --color-surface: #faf7f5;
+  --color-accent: #4a90d9;
+  --color-accent-soft: #dcebfa;
+  --color-accent-deep: #4a90d9;
+  --color-ink: #2b2b2b;
+  --color-muted: #6b7280;
+  --color-line: #e8e2de;
+  --color-gold: #c9a24b;
+  --color-teal: #2fa39a;
+  --color-rose: #d9657f;
+  --font-sans: Inter, "Segoe UI", "Helvetica Neue", Arial, sans-serif;
+  --font-display: Inter, "Segoe UI", "Helvetica Neue", Arial, sans-serif;
+  --radius-brand: 12px;
+}
+
+.lex-icon {
+  display: inline-block;
+  flex: 0 0 auto;
+  max-width: 24px;
+  max-height: 24px;
+  vertical-align: middle;
+  color: inherit;
+}
+
+.om-btn-icon.lex-icon,
+.om-btn .lex-icon {
+  max-width: 18px;
+  max-height: 18px;
+}
+
+.cid-summary-icon .lex-icon,
+.ad-kpi-icon .lex-icon,
+.inv-stat-icon .lex-icon {
+  max-width: 24px;
+  max-height: 24px;
+}
+
+.login-shell--no-lexcore .login-body {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  min-height: 100%;
+  padding-top: 8px;
+}
+
+.login-shell--no-lexcore .login-header {
+  margin-bottom: 18px;
+}
+
+.login-shell--no-lexcore .brand-art--coffee {
+  justify-content: flex-end;
+  padding-bottom: 36px;
 }
 
 html {
@@ -5531,6 +5597,14 @@ textarea,
 .auth-brand-foot {
   position: relative;
   z-index: 1;
+}
+
+.auth-brand-logo {
+  display: block;
+  width: clamp(72px, 10vw, 96px);
+  height: auto;
+  margin: 0 0 22px;
+  filter: drop-shadow(0 10px 24px rgba(0, 0, 0, 0.25));
 }
 
 .auth-brand-kicker {

@@ -187,6 +187,10 @@ export const adminApi = {
       api.get(`/admin/ingredients/${id}/movements`).then((r) => r.data),
     report: (params) =>
       api.get("/admin/ingredients/report", { params }).then((r) => r.data),
+    ledger: (params) =>
+      api.get("/admin/ingredients/ledger", { params }).then((r) => r.data),
+    seedDemo: () =>
+      api.post("/admin/ingredients/seed-demo").then((r) => r.data),
   },
   suppliers: {
     list: (params) => api.get("/admin/suppliers", { params }).then((r) => r.data),

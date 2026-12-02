@@ -7,6 +7,7 @@ const ingredients = require("../controllers/ingredientController");
 const suppliers = require("../controllers/supplierController");
 const purchases = require("../controllers/purchaseController");
 const recipes = require("../controllers/recipeController");
+const demoSeed = require("../controllers/demoSeedController");
 const staff = require("../controllers/staffController");
 const loyalty = require("../controllers/loyaltyController");
 const customers = require("../controllers/customerController");
@@ -39,8 +40,10 @@ router.put("/inventory/:productId", inventory.updateItem);
 /* Ingredient inventory */
 router.get("/ingredients/dashboard", ingredients.dashboard);
 router.get("/ingredients/report", ingredients.report);
+router.get("/ingredients/ledger", ingredients.ledger);
 router.get("/ingredients", ingredients.list);
 router.post("/ingredients", ingredients.create);
+router.post("/ingredients/seed-demo", demoSeed.seedInventoryDemo);
 router.put("/ingredients/:id", ingredients.update);
 router.delete("/ingredients/:id", ingredients.remove);
 router.post("/ingredients/:id/adjust", ingredients.adjust);

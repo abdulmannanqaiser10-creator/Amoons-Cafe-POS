@@ -1032,15 +1032,21 @@ exports.updateStatus = async (req, res) => {
         await restoreStock(client, existing.id, req.user?.id ?? null);
       }
 
+      let stockWarnings = [];
       if (status === "Completed") {
         const stockResult = await deductForCompletedOrder(
           client,
           existing.id,
           req.user?.id ?? null
         );
-        if (stockResult?.error) {
+        // Hard errors (e.g. conversion) still block; insufficient stock only warns.
+        if (stockResult?.error && !stockResult?.insufficient) {
           await client.query("ROLLBACK");
           return badRequest(res, stockResult.error);
+        }
+        stockWarnings = stockResult?.warnings || [];
+        if (stockResult?.error && stockResult?.insufficient) {
+          stockWarnings = [...stockWarnings, stockResult.error];
         }
 
         const fullyPaid =
@@ -1068,22 +1074,26 @@ exports.updateStatus = async (req, res) => {
       }
 
       await client.query("COMMIT");
+
+      const order = await fetchOrder(existing.id);
+      if (status === "Completed") {
+        try {
+          await require("../services/emailNotifications").awaitNewSale(order);
+        } catch (emailError) {
+          console.error("[email] Failed to send sale notification:", emailError.message);
+        }
+      }
+      return res.json({
+        message: `Order marked ${status}`,
+        order,
+        inventoryWarnings: stockWarnings,
+      });
     } catch (error) {
       await client.query("ROLLBACK");
       throw error;
     } finally {
       client.release();
     }
-
-    const order = await fetchOrder(existing.id);
-    if (status === "Completed") {
-      try {
-        await require("../services/emailNotifications").awaitNewSale(order);
-      } catch (emailError) {
-        console.error("[email] Failed to send sale notification:", emailError.message);
-      }
-    }
-    res.json({ message: `Order marked ${status}`, order });
   } catch (error) {
     serverError(res, error);
   }
@@ -1116,6 +1126,7 @@ exports.complete = async (req, res) => {
     }
 
     const redeemPoints = Math.trunc(Number(req.body?.redeemPoints) || 0);
+    let inventoryWarnings = [];
 
     const client = await db.connect();
 
@@ -1158,10 +1169,14 @@ exports.complete = async (req, res) => {
         existing.id,
         req.user?.id ?? null
       );
-      if (stockResult?.error) {
+      if (stockResult?.error && !stockResult?.insufficient) {
         await client.query("ROLLBACK");
         return badRequest(res, stockResult.error);
       }
+      inventoryWarnings = [
+        ...(stockResult?.warnings || []),
+        ...(stockResult?.error && stockResult?.insufficient ? [stockResult.error] : []),
+      ];
 
       await awardLoyaltyForOrder(
         client,
@@ -1205,6 +1220,7 @@ exports.complete = async (req, res) => {
     res.json({
       message: "Order completed and paid",
       order,
+      inventoryWarnings,
       srb: srbResult
         ? {
             ok: Boolean(srbResult.ok),
