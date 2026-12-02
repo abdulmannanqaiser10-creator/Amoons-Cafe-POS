@@ -106,6 +106,10 @@
   grid-template-columns: repeat(5, minmax(0, 1fr));
 }
 
+.cid-summary--six {
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+}
+
 .cid-quick-actions {
   display: flex;
   flex-wrap: wrap;
@@ -766,10 +770,32 @@
   background: linear-gradient(180deg, #fffdfb 0%, #faf7f4 100%);
 }
 
+.rcp-form-help {
+  margin: 0 0 10px;
+  color: rgba(75, 16, 24, 0.65);
+  font-size: 0.86rem;
+  line-height: 1.4;
+}
+
+.ad-page--recipes .om-overlay .om-modal--lg .om-field input,
+.ad-page--recipes .om-overlay .om-modal--lg .om-field select,
+.ad-page--recipes .om-overlay .om-modal--lg .rcp-ing-row input,
+.ad-page--recipes .om-overlay .om-modal--lg .rcp-ing-row select {
+  min-height: 42px;
+  border-radius: 10px;
+  font-size: 0.92rem;
+}
+
+.ad-page--recipes .om-overlay .om-modal--lg .om-field textarea {
+  border-radius: 10px;
+  font-size: 0.92rem;
+  line-height: 1.45;
+}
+
 .rcp-form-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 14px 16px;
+  gap: 16px 20px;
 }
 
 .rcp-form-grid__full {
@@ -846,6 +872,7 @@
 @media (max-width: 1100px) {
   .cid-summary,
   .cid-summary--five,
+  .cid-summary--six,
   .cid-modules,
   .cid-modules--compact,
   .cid-bottom {
@@ -864,6 +891,7 @@
 
   .cid-summary,
   .cid-summary--five,
+  .cid-summary--six,
   .cid-modules,
   .cid-modules--compact,
   .cid-bottom {

@@ -121,6 +121,7 @@ exports.dashboard = async (req, res) => {
                   count(*) FILTER (WHERE quantity > 0)::int AS available,
                   count(*) FILTER (WHERE quantity > 0 AND quantity <= min_stock)::int AS low,
                   count(*) FILTER (WHERE quantity <= 0)::int AS out,
+                  count(DISTINCT nullif(trim(category), ''))::int AS categories,
                   COALESCE(sum(quantity * purchase_price), 0)::float AS value
              FROM ingredients
             WHERE is_active = true`
@@ -229,6 +230,7 @@ exports.dashboard = async (req, res) => {
         availableStock: summary.rows[0].available,
         lowStockItems: summary.rows[0].low,
         outOfStockItems: summary.rows[0].out,
+        totalCategories: summary.rows[0].categories,
         totalInventoryValue: round2(summary.rows[0].value),
         totalRecipes: recipes.rows[0].total,
         activeRecipes: recipes.rows[0].active,

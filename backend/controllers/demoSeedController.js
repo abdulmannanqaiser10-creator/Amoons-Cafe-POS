@@ -158,6 +158,95 @@ const DEMO_INGREDIENTS = [
     supplier: "Kitchen Staples",
     movements: [{ reason: "Opening", quantity: 18, note: "Demo low-stock sample" }],
   },
+  {
+    name: "Rice",
+    category: "Dry Goods",
+    sku: "DEMO-RICE",
+    unit: "kg",
+    quantity: 12,
+    minStock: 5,
+    purchasePrice: 180,
+    supplier: "Kitchen Staples",
+    movements: [{ reason: "Opening", quantity: 12, note: "Demo opening balance" }],
+  },
+  {
+    name: "Potatoes",
+    category: "Produce",
+    sku: "DEMO-POTATO",
+    unit: "kg",
+    quantity: 3,
+    minStock: 8,
+    purchasePrice: 120,
+    supplier: "Kitchen Staples",
+    movements: [{ reason: "Opening", quantity: 3, note: "Demo low-stock sample" }],
+  },
+  {
+    name: "Beef",
+    category: "Protein",
+    sku: "DEMO-BEEF",
+    unit: "kg",
+    quantity: 2.5,
+    minStock: 4,
+    purchasePrice: 1400,
+    supplier: "Fresh Dairy Co",
+    movements: [{ reason: "Opening", quantity: 2.5, note: "Demo low-stock sample" }],
+  },
+  {
+    name: "Tomatoes",
+    category: "Produce",
+    sku: "DEMO-TOMATO",
+    unit: "kg",
+    quantity: 4,
+    minStock: 2,
+    purchasePrice: 90,
+    supplier: "Kitchen Staples",
+    movements: [{ reason: "Opening", quantity: 4, note: "Demo opening balance" }],
+  },
+  {
+    name: "Onions",
+    category: "Produce",
+    sku: "DEMO-ONION",
+    unit: "kg",
+    quantity: 1.2,
+    minStock: 3,
+    purchasePrice: 80,
+    supplier: "Kitchen Staples",
+    movements: [{ reason: "Opening", quantity: 1.2, note: "Demo low-stock sample" }],
+  },
+  {
+    name: "Salt",
+    category: "Dry Goods",
+    sku: "DEMO-SALT",
+    unit: "g",
+    quantity: 800,
+    minStock: 200,
+    purchasePrice: 0.02,
+    supplier: "Kitchen Staples",
+    movements: [{ reason: "Opening", quantity: 800, note: "Demo opening balance" }],
+  },
+  {
+    name: "Spices",
+    category: "Dry Goods",
+    sku: "DEMO-SPICES",
+    unit: "g",
+    quantity: 45,
+    minStock: 100,
+    purchasePrice: 0.6,
+    supplier: "Kitchen Staples",
+    movements: [{ reason: "Opening", quantity: 45, note: "Demo low-stock sample" }],
+  },
+  {
+    name: "Bread Buns",
+    category: "Bakery",
+    sku: "DEMO-BREAD-BUN",
+    unit: "pcs",
+    quantity: 40,
+    minStock: 12,
+    purchasePrice: 40,
+    supplier: "Kitchen Staples",
+    movements: [{ reason: "Opening", quantity: 40, note: "Demo opening balance" }],
+    skipIfIngredientExists: "Burger Bun",
+  },
 ];
 
 const DEMO_RECIPES = [
@@ -193,11 +282,97 @@ const DEMO_RECIPES = [
   {
     label: "Chicken Burger",
     productPatterns: ["%chicken%burger%", "%chicken burger%", "%burger%chicken%"],
-    avoidNameParts: [],
+    avoidNameParts: ["zinger", "demo"],
+    demoProduct: { name: "Demo Chicken Burger", price: 550, categoryName: "Demo Menu" },
     lines: [
       { ingredient: "Chicken", quantity: 0.15, unit: "kg" },
       { ingredient: "Burger Bun", quantity: 1, unit: "pcs" },
       { ingredient: "Cheese", quantity: 20, unit: "g" },
+    ],
+  },
+  {
+    label: "Chicken Biryani",
+    productPatterns: ["%biryani%", "%chicken biryani%"],
+    avoidNameParts: [],
+    demoProduct: { name: "Demo Chicken Biryani", price: 650, categoryName: "Demo Menu" },
+    lines: [
+      { ingredient: "Chicken", quantity: 0.25, unit: "kg" },
+      { ingredient: "Rice", quantity: 0.15, unit: "kg" },
+      { ingredient: "Cooking Oil", quantity: 20, unit: "ml" },
+      { ingredient: "Spices", quantity: 5, unit: "g" },
+      { ingredient: "Onions", quantity: 0.05, unit: "kg" },
+    ],
+  },
+  {
+    label: "Chicken Karahi",
+    productPatterns: ["%karahi%", "%chicken karahi%"],
+    avoidNameParts: [],
+    demoProduct: { name: "Demo Chicken Karahi", price: 720, categoryName: "Demo Menu" },
+    lines: [
+      { ingredient: "Chicken", quantity: 0.3, unit: "kg" },
+      { ingredient: "Tomatoes", quantity: 0.1, unit: "kg" },
+      { ingredient: "Onions", quantity: 0.08, unit: "kg" },
+      { ingredient: "Cooking Oil", quantity: 30, unit: "ml" },
+      { ingredient: "Spices", quantity: 8, unit: "g" },
+    ],
+  },
+  {
+    label: "French Fries",
+    productPatterns: ["%french fries%", "%fries%"],
+    avoidNameParts: ["mojito"],
+    demoProduct: { name: "Demo French Fries", price: 320, categoryName: "Demo Menu" },
+    lines: [
+      { ingredient: "Potatoes", quantity: 0.2, unit: "kg" },
+      { ingredient: "Cooking Oil", quantity: 40, unit: "ml" },
+      { ingredient: "Salt", quantity: 2, unit: "g" },
+    ],
+  },
+  {
+    label: "Chicken Sandwich",
+    productPatterns: ["%chicken sandwich%", "%sandwich%chicken%"],
+    avoidNameParts: [],
+    demoProduct: { name: "Demo Chicken Sandwich", price: 480, categoryName: "Demo Menu" },
+    lines: [
+      { ingredient: "Chicken", quantity: 0.12, unit: "kg" },
+      { ingredient: "Bread Buns", quantity: 1, unit: "pcs", altIngredient: "Burger Bun" },
+      { ingredient: "Cheese", quantity: 15, unit: "g" },
+      { ingredient: "Tomatoes", quantity: 0.03, unit: "kg" },
+    ],
+  },
+  {
+    label: "Beef Burger",
+    productPatterns: ["%beef%burger%", "%beef burger%"],
+    avoidNameParts: [],
+    demoProduct: { name: "Demo Beef Burger", price: 620, categoryName: "Demo Menu" },
+    lines: [
+      { ingredient: "Beef", quantity: 0.15, unit: "kg" },
+      { ingredient: "Burger Bun", quantity: 1, unit: "pcs" },
+      { ingredient: "Cheese", quantity: 20, unit: "g" },
+      { ingredient: "Onions", quantity: 0.02, unit: "kg" },
+    ],
+  },
+  {
+    label: "Daal Chawal",
+    productPatterns: ["%daal%", "%chawal%", "%dal%"],
+    avoidNameParts: [],
+    demoProduct: { name: "Demo Daal Chawal", price: 380, categoryName: "Demo Menu" },
+    lines: [
+      { ingredient: "Rice", quantity: 0.15, unit: "kg" },
+      { ingredient: "Spices", quantity: 4, unit: "g" },
+      { ingredient: "Cooking Oil", quantity: 15, unit: "ml" },
+      { ingredient: "Onions", quantity: 0.04, unit: "kg" },
+    ],
+  },
+  {
+    label: "Zinger Burger",
+    productPatterns: ["%zinger%"],
+    avoidNameParts: [],
+    demoProduct: { name: "Demo Zinger Burger", price: 590, categoryName: "Demo Menu" },
+    lines: [
+      { ingredient: "Chicken", quantity: 0.18, unit: "kg" },
+      { ingredient: "Burger Bun", quantity: 1, unit: "pcs" },
+      { ingredient: "Cheese", quantity: 15, unit: "g" },
+      { ingredient: "Flour", quantity: 20, unit: "g" },
     ],
   },
 ];
@@ -298,6 +473,44 @@ async function ensureIngredient(client, def, supplierIds, userId) {
   return { id: ingredientId, created: true };
 }
 
+async function ensureDemoCategoryId(client, preferredName = "Demo Menu") {
+  const names = [preferredName, "Demo Menu", "Sample Demo"].filter(
+    (n, i, arr) => arr.indexOf(n) === i
+  );
+  for (const name of names) {
+    const row = await client.query(
+      `SELECT id FROM categories WHERE lower(name) = lower($1)`,
+      [name]
+    );
+    if (row.rowCount) return row.rows[0].id;
+  }
+  const inserted = await client.query(
+    `INSERT INTO categories (name, sort_order) VALUES ($1, $2) RETURNING id`,
+    ["Demo Menu", 999]
+  );
+  return inserted.rows[0].id;
+}
+
+/**
+ * Finds or creates a demo menu product for recipe linking (track_stock off).
+ */
+async function ensureDemoProduct(client, { name, price, categoryName = "Demo Menu" }) {
+  const categoryId = await ensureDemoCategoryId(client, categoryName);
+  const existing = await client.query(
+    `SELECT id FROM products WHERE lower(name) = lower($1)`,
+    [name]
+  );
+  if (existing.rowCount) return existing.rows[0].id;
+
+  const inserted = await client.query(
+    `INSERT INTO products (category_id, name, price, is_available, track_stock)
+     VALUES ($1, $2, $3, true, false)
+     RETURNING id`,
+    [categoryId, name, price ?? 0]
+  );
+  return inserted.rows[0].id;
+}
+
 async function findMenuProduct(client, patterns, avoidNameParts = []) {
   for (const pattern of patterns) {
     const rows = await client.query(
@@ -318,7 +531,19 @@ async function findMenuProduct(client, patterns, avoidNameParts = []) {
 }
 
 async function ensureRecipe(client, def, ingredientIds, userId) {
-  const product = await findMenuProduct(client, def.productPatterns, def.avoidNameParts);
+  let product = await findMenuProduct(client, def.productPatterns || [], def.avoidNameParts);
+  if (!product && def.demoProduct) {
+    const dp =
+      typeof def.demoProduct === "string"
+        ? { name: def.demoProduct, price: 500, categoryName: "Demo Menu" }
+        : def.demoProduct;
+    const productId = await ensureDemoProduct(client, {
+      name: dp.name,
+      price: dp.price,
+      categoryName: dp.categoryName || "Demo Menu",
+    });
+    product = { id: productId, name: dp.name };
+  }
   if (!product) {
     return { skipped: true, label: def.label, reason: "No matching menu product" };
   }
@@ -341,7 +566,10 @@ async function ensureRecipe(client, def, ingredientIds, userId) {
   const recipeId = created.rows[0].id;
 
   for (const line of def.lines) {
-    const ingredientId = ingredientIds.get(line.ingredient);
+    let ingredientId = ingredientIds.get(line.ingredient);
+    if (!ingredientId && line.altIngredient) {
+      ingredientId = ingredientIds.get(line.altIngredient);
+    }
     if (!ingredientId) continue;
 
     const dup = await client.query(
@@ -389,6 +617,15 @@ exports.seedInventoryDemo = async (req, res) => {
 
     const ingredientIds = new Map();
     for (const def of DEMO_INGREDIENTS) {
+      if (def.skipIfIngredientExists) {
+        const coverId = await ingredientIdByName(client, def.skipIfIngredientExists);
+        if (coverId) {
+          ingredientIds.set(def.name, coverId);
+          ingredientIds.set(def.skipIfIngredientExists, coverId);
+          stats.ingredientsSkipped += 1;
+          continue;
+        }
+      }
       const result = await ensureIngredient(client, def, supplierIds, userId);
       ingredientIds.set(def.name, result.id);
       if (result.created) stats.ingredientsCreated += 1;
@@ -401,6 +638,10 @@ exports.seedInventoryDemo = async (req, res) => {
         if (!allIds.has(line.ingredient)) {
           const id = await ingredientIdByName(client, line.ingredient);
           if (id) allIds.set(line.ingredient, id);
+        }
+        if (line.altIngredient && !allIds.has(line.altIngredient)) {
+          const altId = await ingredientIdByName(client, line.altIngredient);
+          if (altId) allIds.set(line.altIngredient, altId);
         }
       }
       const recipeResult = await ensureRecipe(client, def, allIds, userId);

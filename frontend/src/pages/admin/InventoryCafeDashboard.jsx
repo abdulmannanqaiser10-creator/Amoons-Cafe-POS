@@ -54,19 +54,15 @@ export default function InventoryCafeDashboard({
 }) {
   const expiringSoon = expiringCount(items, 7);
 
-  const chartData = (topConsumption.length
-    ? topConsumption.slice(0, 3)
-    : [
-        { name: "Coffee Beans", quantity: 70 },
-        { name: "Milk", quantity: 20 },
-        { name: "Sugar", quantity: 10 },
-      ]
-  ).map((row) => ({
+  const chartData = (topConsumption || []).slice(0, 5).map((row) => ({
     name: row.name,
     value: Number(row.quantity) || 0,
   }));
 
   const chartTotal = chartData.reduce((sum, row) => sum + row.value, 0) || 1;
+  const categoryCount =
+    summary?.totalCategories ??
+    new Set(items.map((item) => String(item.category || "").trim()).filter(Boolean)).size;
 
   const activities = [
     ...purchases.slice(0, 2).map((row) => ({
@@ -128,16 +124,23 @@ export default function InventoryCafeDashboard({
         </div>
       </header>
 
-      <section className="cid-summary cid-summary--five" aria-label="Inventory summary">
+      <section className="cid-summary cid-summary--six" aria-label="Inventory summary">
         <article className="cid-summary-card cid-summary-card--cream">
-          <span className="cid-summary-icon cid-summary-icon--circle"><BagIcon /></span>
+          <span className="cid-summary-icon cid-summary-icon--circle"><BagIcon size={22} /></span>
           <div>
             <strong>{summary?.totalIngredients ?? 0}</strong>
             <span>Total Items</span>
           </div>
         </article>
+        <article className="cid-summary-card cid-summary-card--cream">
+          <span className="cid-summary-icon cid-summary-icon--circle"><WalletIcon size={22} /></span>
+          <div>
+            <strong>{formatMoney(summary?.totalInventoryValue || 0)}</strong>
+            <span>Inventory Value</span>
+          </div>
+        </article>
         <article className="cid-summary-card cid-summary-card--peach">
-          <span className="cid-summary-icon cid-summary-icon--circle"><AlertIcon /></span>
+          <span className="cid-summary-icon cid-summary-icon--circle"><AlertIcon size={22} /></span>
           <div>
             <strong>{summary?.lowStockItems ?? 0}</strong>
             <span>Low Stock</span>
@@ -147,25 +150,25 @@ export default function InventoryCafeDashboard({
           </div>
         </article>
         <article className="cid-summary-card cid-summary-card--peach">
-          <span className="cid-summary-icon cid-summary-icon--circle"><AlertIcon /></span>
+          <span className="cid-summary-icon cid-summary-icon--circle"><AlertIcon size={22} /></span>
           <div>
             <strong>{summary?.outOfStockItems ?? 0}</strong>
             <span>Out of Stock</span>
           </div>
         </article>
         <article className="cid-summary-card cid-summary-card--sky">
-          <span className="cid-summary-icon cid-summary-icon--circle"><ClockIcon /></span>
+          <span className="cid-summary-icon cid-summary-icon--circle"><CutleryIcon size={22} /></span>
+          <div>
+            <strong>{categoryCount}</strong>
+            <span>Categories</span>
+          </div>
+        </article>
+        <article className="cid-summary-card cid-summary-card--sky">
+          <span className="cid-summary-icon cid-summary-icon--circle"><ClockIcon size={22} /></span>
           <div>
             <strong>{expiringSoon}</strong>
             <span>Expiring Soon</span>
             <small>Within 7 days</small>
-          </div>
-        </article>
-        <article className="cid-summary-card cid-summary-card--cream">
-          <span className="cid-summary-icon cid-summary-icon--circle"><WalletIcon /></span>
-          <div>
-            <strong>{formatMoney(summary?.totalInventoryValue || 0)}</strong>
-            <span>Total Stock Value</span>
           </div>
         </article>
       </section>
@@ -262,41 +265,46 @@ export default function InventoryCafeDashboard({
         <article className="cid-panel cid-panel--chart">
           <header className="cid-panel-head">
             <h2>Top usage</h2>
+            <small className="cid-panel-sub">From sale deductions</small>
           </header>
-          <div className="cid-chart-wrap">
-            <ResponsiveContainer width="100%" height={180}>
-              <PieChart>
-                <Pie
-                  data={chartData}
-                  dataKey="value"
-                  nameKey="name"
-                  innerRadius={48}
-                  outerRadius={72}
-                  paddingAngle={3}
-                >
-                  {chartData.map((entry) => (
-                    <Cell key={entry.name} fill={CHART_COLORS[chartData.indexOf(entry) % CHART_COLORS.length]} />
-                  ))}
-                </Pie>
-                <Tooltip
-                  formatter={(value, name) => [
-                    `${Math.round((Number(value) / chartTotal) * 100)}%`,
-                    name,
-                  ]}
-                />
-              </PieChart>
-            </ResponsiveContainer>
-            <ul className="cid-chart-legend">
-              {chartData.map((row, index) => (
-                <li key={row.name}>
-                  <i style={{ background: CHART_COLORS[index % CHART_COLORS.length] }} />
-                  <span>
-                    {row.name} — {Math.round((row.value / chartTotal) * 100)}%
-                  </span>
-                </li>
-              ))}
-            </ul>
-          </div>
+          {chartData.length ? (
+            <div className="cid-chart-wrap">
+              <ResponsiveContainer width="100%" height={180}>
+                <PieChart>
+                  <Pie
+                    data={chartData}
+                    dataKey="value"
+                    nameKey="name"
+                    innerRadius={48}
+                    outerRadius={72}
+                    paddingAngle={3}
+                  >
+                    {chartData.map((entry, index) => (
+                      <Cell key={entry.name} fill={CHART_COLORS[index % CHART_COLORS.length]} />
+                    ))}
+                  </Pie>
+                  <Tooltip
+                    formatter={(value, name) => [
+                      `${Math.round((Number(value) / chartTotal) * 100)}%`,
+                      name,
+                    ]}
+                  />
+                </PieChart>
+              </ResponsiveContainer>
+              <ul className="cid-chart-legend">
+                {chartData.map((row, index) => (
+                  <li key={row.name}>
+                    <i style={{ background: CHART_COLORS[index % CHART_COLORS.length] }} />
+                    <span>
+                      {row.name} — {Math.round((row.value / chartTotal) * 100)}%
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ) : (
+            <p className="cid-empty">No recipe sale usage recorded yet.</p>
+          )}
         </article>
       </section>
     </div>

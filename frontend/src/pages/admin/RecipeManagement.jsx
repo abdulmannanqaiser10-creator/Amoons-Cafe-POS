@@ -250,6 +250,11 @@ function RecipeManagement({ onChanged }) {
     [form.ingredients, ingredientsCatalog]
   );
 
+  const costPerServing = useMemo(() => {
+    const servings = Number(form.servings) || 1;
+    return servings > 0 ? estimatedCost / servings : estimatedCost;
+  }, [estimatedCost, form.servings]);
+
   const validateForm = () => {
     const next = {};
     if (!form.name.trim()) next.name = "Recipe name is required.";
@@ -259,6 +264,15 @@ function RecipeManagement({ onChanged }) {
     );
     if (!validLines.length) {
       next.ingredients = "Add at least one ingredient with a quantity.";
+    }
+    const seen = new Set();
+    for (const row of validLines) {
+      const key = String(row.ingredientId);
+      if (seen.has(key)) {
+        next.ingredients = "Each inventory ingredient can only appear once.";
+        break;
+      }
+      seen.add(key);
     }
     const servings = form.servings === "" ? 1 : Number(form.servings);
     if (!Number.isFinite(servings) || servings < 1) {
@@ -745,6 +759,16 @@ function RecipeManagement({ onChanged }) {
             <div><span>Prep time</span><strong>{formatPrep(viewing.prepTimeMinutes)}</strong></div>
             <div><span>Servings</span><strong>{viewing.servings ?? 1}</strong></div>
             <div><span>Ingredient cost</span><strong>{formatMoney(viewing.estimatedCost)}</strong></div>
+            <div>
+              <span>Cost / serving</span>
+              <strong>
+                {formatMoney(
+                  (Number(viewing.servings) || 1) > 0
+                    ? (Number(viewing.estimatedCost) || 0) / (Number(viewing.servings) || 1)
+                    : viewing.estimatedCost
+                )}
+              </strong>
+            </div>
             <div><span>Selling price</span><strong>{formatMoney(viewing.productPrice)}</strong></div>
             <div><span>Profit</span><strong>{formatMoney(viewing.estimatedMargin)}</strong></div>
             <div><span>Margin</span><strong>{viewing.marginPercent ?? 0}%</strong></div>
@@ -787,10 +811,11 @@ function RecipeManagement({ onChanged }) {
         >
           <div className="rcp-form-grid">
             <section className="rcp-form-panel ad-form-section">
-              <h3 className="ad-form-section-title">Basic info</h3>
+              <h3 className="ad-form-section-title">Basic recipe information</h3>
               <AdField
                 label="Recipe name"
                 htmlFor="recipe-name"
+                hint="Required. Shown on recipe cards and reports."
                 error={fieldErrors.name}
               >
                 <input
@@ -807,6 +832,7 @@ function RecipeManagement({ onChanged }) {
               <AdField
                 label="Menu item"
                 htmlFor="recipe-product"
+                hint="Links this recipe to a POS menu product for stock deduction."
                 error={fieldErrors.productId}
               >
                 <select
@@ -838,10 +864,10 @@ function RecipeManagement({ onChanged }) {
                 </select>
               </AdField>
 
-              <AdField label="Category" htmlFor="recipe-category">
+              <AdField label="Category" htmlFor="recipe-category" hint="Optional grouping label.">
                 <input
                   id="recipe-category"
-                  placeholder="e.g. Coffee, Pastry…"
+                  placeholder="e.g. Coffee, Burgers…"
                   value={form.category}
                   onChange={(event) =>
                     setForm((prev) => ({ ...prev, category: event.target.value }))
@@ -851,7 +877,7 @@ function RecipeManagement({ onChanged }) {
 
               <AdSwitch
                 label="Active recipe"
-                help={form.isActive ? "Visible on POS deductions" : "Inactive — no stock deductions"}
+                help={form.isActive ? "Stock deducts when orders complete" : "Inactive — no stock deductions"}
                 checked={form.isActive}
                 onChange={(active) =>
                   setForm((prev) => ({ ...prev, isActive: active }))
@@ -875,6 +901,7 @@ function RecipeManagement({ onChanged }) {
                 <AdField
                   label="Servings"
                   htmlFor="recipe-servings"
+                  hint="Used for cost per serving."
                   error={fieldErrors.servings}
                 >
                   <input
@@ -891,7 +918,7 @@ function RecipeManagement({ onChanged }) {
                 </AdField>
               </div>
 
-              <AdField label="Recipe image" htmlFor="recipe-image-file">
+              <AdField label="Recipe image" htmlFor="recipe-image-file" hint="PNG/JPEG/WebP/GIF, max 2 MB.">
                 <input
                   id="recipe-image-file"
                   type="file"
@@ -916,9 +943,9 @@ function RecipeManagement({ onChanged }) {
             <section className="rcp-form-panel ad-form-section">
               <h3 className="ad-form-section-title">Costing</h3>
               <AdField
-                label="Total cost"
+                label="Total recipe cost"
                 htmlFor="recipe-total-cost"
-                hint="Calculated from ingredient lines."
+                hint="Auto-calculated from live inventory unit costs."
               >
                 <input
                   id="recipe-total-cost"
@@ -927,9 +954,20 @@ function RecipeManagement({ onChanged }) {
                 />
               </AdField>
               <AdField
+                label="Cost per serving"
+                htmlFor="recipe-cost-serving"
+                hint="Total cost ÷ servings."
+              >
+                <input
+                  id="recipe-cost-serving"
+                  readOnly
+                  value={formatMoney(costPerServing)}
+                />
+              </AdField>
+              <AdField
                 label="Selling price"
                 htmlFor="recipe-selling"
-                hint="Leave blank to use the menu item price."
+                hint="Leave blank to use the linked menu item price."
               >
                 <input
                   id="recipe-selling"
@@ -967,11 +1005,14 @@ function RecipeManagement({ onChanged }) {
 
             <section className="rcp-form-panel rcp-form-grid__full ad-form-section">
               <div className="ad-recipe-ings-head">
-                <h3 className="ad-form-section-title">Ingredients</h3>
+                <h3 className="ad-form-section-title">Ingredients selection</h3>
                 <span className="rcp-form-cost-pill">
                   Total: {formatMoney(estimatedCost)}
                 </span>
               </div>
+              <p className="rcp-form-help">
+                Pick ingredients from inventory. Quantities convert automatically (kg↔g, litre↔ml) for costing.
+              </p>
               {fieldErrors.ingredients ? (
                 <p className="om-error">{fieldErrors.ingredients}</p>
               ) : null}
@@ -1000,11 +1041,23 @@ function RecipeManagement({ onChanged }) {
                       }}
                     >
                       <option value="">From inventory…</option>
-                      {ingredientsCatalog.map((item) => (
-                        <option key={item.id} value={item.id}>
-                          {item.name} ({item.quantity} {item.unit})
-                        </option>
-                      ))}
+                      {ingredientsCatalog
+                        .filter((item) => {
+                          const selectedElsewhere = (form.ingredients || []).some(
+                            (other, otherIndex) =>
+                              otherIndex !== index &&
+                              String(other.ingredientId) === String(item.id)
+                          );
+                          return (
+                            !selectedElsewhere ||
+                            String(item.id) === String(row.ingredientId)
+                          );
+                        })
+                        .map((item) => (
+                          <option key={item.id} value={item.id}>
+                            {item.name} · {formatMoney(item.purchasePrice)}/{item.unit} · stock {item.quantity}
+                          </option>
+                        ))}
                     </select>
                     <input
                       type="number"
@@ -1067,22 +1120,27 @@ function RecipeManagement({ onChanged }) {
             </section>
 
             <section className="rcp-form-panel rcp-form-grid__full ad-form-section">
-              <h3 className="ad-form-section-title">Preparation</h3>
-              <AdField label="Instructions" htmlFor="recipe-instructions">
+              <h3 className="ad-form-section-title">Preparation instructions</h3>
+              <AdField
+                label="Steps"
+                htmlFor="recipe-instructions"
+                hint="Write clear step-by-step preparation notes."
+              >
                 <textarea
                   id="recipe-instructions"
                   rows={5}
-                  placeholder="Describe each preparation step…"
+                  placeholder="1. …&#10;2. …"
                   value={form.instructions}
                   onChange={(event) =>
                     setForm((prev) => ({ ...prev, instructions: event.target.value }))
                   }
                 />
               </AdField>
-              <AdField label="Notes (optional)" htmlFor="recipe-notes">
+              <AdField label="Description / notes (optional)" htmlFor="recipe-notes">
                 <textarea
                   id="recipe-notes"
                   rows={2}
+                  placeholder="Internal notes for kitchen staff…"
                   value={form.notes}
                   onChange={(event) =>
                     setForm((prev) => ({ ...prev, notes: event.target.value }))
