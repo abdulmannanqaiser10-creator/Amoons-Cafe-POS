@@ -24,16 +24,34 @@ export function setCustomerToken(token) {
   }
 }
 
+/** Parse table from /Digitalmenu-tN or /s/:slug/t/:n — null if takeaway/guest. */
 export function parseTableFromPath(pathname = "") {
-  const match = String(pathname).match(/Digitalmenu-t(\d+)/i);
-  const n = match ? Number(match[1]) : 0;
-  return n >= 1 && n <= 4 ? n : 1;
+  const digital = String(pathname).match(/Digitalmenu-t(\d+)/i);
+  if (digital) {
+    const n = Number(digital[1]);
+    return n >= 1 && n <= 99 ? n : null;
+  }
+  const slug = String(pathname).match(/\/s\/[^/]+\/t\/(\d+)/i);
+  if (slug) {
+    const n = Number(slug[1]);
+    return n >= 1 && n <= 99 ? n : null;
+  }
+  return null;
+}
+
+/** Base path for nested DM routes (no trailing slash). */
+export function digitalMenuBasePath(pathname = "") {
+  const digital = String(pathname).match(/^(.*?\/Digitalmenu-t\d+)/i);
+  if (digital) return digital[1];
+  const slug = String(pathname).match(/^(\/s\/[^/]+\/t\/\d+)/i);
+  if (slug) return slug[1];
+  return "/Digitalmenu-t1";
 }
 
 export const digitalMenuApi = {
   async catalogue(tableNumber) {
     const { data } = await api.get("/digital-menu/catalogue", {
-      params: { table: tableNumber },
+      params: tableNumber ? { table: tableNumber } : {},
     });
     return data;
   },
@@ -51,6 +69,15 @@ export const digitalMenuApi = {
     const token = getCustomerToken();
     if (!token) return null;
     const { data } = await api.get("/digital-menu/customer/me", {
+      headers: { "x-customer-token": token },
+    });
+    return data;
+  },
+
+  async pointsHistory() {
+    const token = getCustomerToken();
+    if (!token) return { entries: [] };
+    const { data } = await api.get("/digital-menu/customer/points-history", {
       headers: { "x-customer-token": token },
     });
     return data;

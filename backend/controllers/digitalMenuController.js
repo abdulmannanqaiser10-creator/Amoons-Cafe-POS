@@ -13,6 +13,7 @@ const { readSettings } = require("./settingsStore");
 const {
   REWARD_TIERS,
   REWARD_POINTS_PER_ORDER,
+  REWARD_SIGNUP_BONUS,
   findRewardTier,
   bestEligibleTier,
 } = require("../services/rewardTiers");
@@ -198,8 +199,9 @@ async function findMemberByPhone(client, digits, { forUpdate = false } = {}) {
 
 async function upsertMember(client, { name, phone, forUpdate = false }) {
   const { raw, digits } = normalizePhone(phone);
-  if (!digits) return null;
+  if (!digits) return { member: null, created: false };
   let member = await findMemberByPhone(client, digits, { forUpdate });
+  let created = false;
   if (!member.rowCount) {
     try {
       member = await client.query(
@@ -209,9 +211,11 @@ async function upsertMember(client, { name, phone, forUpdate = false }) {
                    verified_at AS "verifiedAt", created_at AS "createdAt"`,
         [name || `Customer ${digits}`, raw || digits]
       );
+      created = true;
     } catch (error) {
       if (error.code === "23505") {
         member = await findMemberByPhone(client, digits, { forUpdate });
+        created = false;
       } else {
         throw error;
       }
@@ -228,7 +232,7 @@ async function upsertMember(client, { name, phone, forUpdate = false }) {
       [member.rows[0].id]
     );
   }
-  return member.rows[0] || null;
+  return { member: member.rows[0] || null, created };
 }
 
 async function redeemPoints(client, memberId, orderId, tier) {
@@ -266,9 +270,11 @@ exports.tables = async (_req, res) => {
       id,
       name: `Table ${id}`,
       path: `/Digitalmenu-t${id}/`,
+      slugPath: `/s/amoons/t/${id}/`,
     })),
     rewardTiers: REWARD_TIERS,
     pointsPerOrder: REWARD_POINTS_PER_ORDER,
+    signupBonus: REWARD_SIGNUP_BONUS,
   });
 };
 
@@ -314,8 +320,8 @@ exports.catalogue = async (req, res) => {
 exports.register = async (req, res) => {
   const phoneError = validatePhone(req.body?.phone);
   if (phoneError) return badRequest(res, phoneError);
-  const name = String(req.body?.name ?? "").trim().slice(0, 120);
-  if (!name) return badRequest(res, "Full name is required.");
+  const name =
+    String(req.body?.name ?? "").trim().slice(0, 120) || "Guest";
   if (!process.env.JWT_SECRET) {
     return res.status(503).json({ message: "Rewards sign-in is not configured." });
   }
@@ -323,7 +329,7 @@ exports.register = async (req, res) => {
   try {
     // Use the shared pool query path (no checked-out client) so register
     // cannot starve the single serverless connection slot.
-    const member = await upsertMember(db, {
+    const { member, created } = await upsertMember(db, {
       name,
       phone: req.body.phone,
       forUpdate: false,
@@ -332,12 +338,46 @@ exports.register = async (req, res) => {
       return badRequest(res, "Could not create rewards account.");
     }
 
+    let signupBonus = 0;
+    if (created && REWARD_SIGNUP_BONUS > 0) {
+      const priorBonus = await db.query(
+        `SELECT id FROM loyalty_entries
+          WHERE member_id = $1
+            AND reason = 'Earn'
+            AND note ILIKE '%signup bonus%'
+          LIMIT 1`,
+        [member.id]
+      );
+      if (!priorBonus.rowCount) {
+        await db.query(
+          `UPDATE loyalty_members
+              SET points = points + $1, updated_at = now()
+            WHERE id = $2`,
+          [REWARD_SIGNUP_BONUS, member.id]
+        );
+        await db.query(
+          `INSERT INTO loyalty_entries (member_id, points, reason, note, order_id, performed_by)
+           VALUES ($1, $2, 'Earn', $3, NULL, NULL)`,
+          [
+            member.id,
+            REWARD_SIGNUP_BONUS,
+            "Digital menu · Signup bonus (10 points)",
+          ]
+        );
+        signupBonus = REWARD_SIGNUP_BONUS;
+      }
+    }
+
     const fresh = await db.query(`${MEMBER_SQL} WHERE m.id = $1`, [member.id]);
     const row = fresh.rows[0] || member;
     res.json({
-      message: "Rewards account ready",
+      message: created
+        ? `Welcome! You earned ${signupBonus || REWARD_SIGNUP_BONUS} bonus points.`
+        : "Welcome back to AMOONS Rewards",
       token: signCustomer(row),
       customer: publicMember(row),
+      created: Boolean(created),
+      signupBonus,
     });
   } catch (error) {
     serverError(res, error);
@@ -360,16 +400,47 @@ exports.me = async (req, res) => {
   }
 };
 
+exports.pointsHistory = async (req, res) => {
+  try {
+    const payload = readCustomerToken(req);
+    if (!payload) {
+      return res.status(401).json({ message: "Sign in with your phone number." });
+    }
+    const entries = await db.query(
+      `SELECT e.id,
+              e.points,
+              e.reason,
+              e.note,
+              e.order_id AS "orderId",
+              o.order_number AS "orderNumber",
+              e.created_at AS "createdAt"
+         FROM loyalty_entries e
+         LEFT JOIN orders o ON o.id = e.order_id
+        WHERE e.member_id = $1
+        ORDER BY e.created_at DESC
+        LIMIT 100`,
+      [payload.memberId]
+    );
+    const member = await db.query(`${MEMBER_SQL} WHERE m.id = $1`, [
+      payload.memberId,
+    ]);
+    if (!member.rowCount) {
+      return res.status(404).json({ message: "Rewards account not found." });
+    }
+    res.json({
+      customer: publicMember(member.rows[0]),
+      entries: entries.rows,
+    });
+  } catch (error) {
+    serverError(res, error);
+  }
+};
+
 exports.createOrder = async (req, res) => {
   try {
     const body = req.body ?? {};
     const customerName = String(body.customerName ?? "").trim().slice(0, 120);
     if (!customerName) return badRequest(res, "Customer name is required.");
-
-    const tableNumber = parseTable(body.tableNumber || body.table);
-    if (!tableNumber) {
-      return badRequest(res, "Choose a valid table (1–4).");
-    }
 
     const phoneRaw = String(body.customerPhone ?? "").trim();
     let customerPhone = "";
@@ -390,6 +461,11 @@ exports.createOrder = async (req, res) => {
         ? "Takeaway"
         : "Dine-In";
     const channel = orderType === "Takeaway" ? "Takeaway" : "Dine-In";
+
+    const tableNumber = parseTable(body.tableNumber || body.table);
+    if (orderType === "Dine-In" && !tableNumber) {
+      return badRequest(res, "Choose a valid table (1–4).");
+    }
 
     const clientKey = String(body.clientOrderKey || body.externalOrderId || "")
       .trim()
@@ -419,7 +495,7 @@ exports.createOrder = async (req, res) => {
     const redeemPoints = Math.trunc(toNumber(body.redeemPoints));
     const tier = redeemPoints > 0 ? findRewardTier(redeemPoints) : null;
     if (redeemPoints > 0 && !tier) {
-      return badRequest(res, "Choose a valid reward (10, 20, or 50 points).");
+      return badRequest(res, "Choose a valid reward (20 or 40 points).");
     }
     if (tier && !customerPhone) {
       return badRequest(res, "Phone number is required to redeem rewards.");
@@ -506,7 +582,9 @@ exports.createOrder = async (req, res) => {
           tax.taxAmount,
           total,
           noteParts.join(" · ").slice(0, 500) || null,
-          orderType === "Dine-In" ? `Table ${tableNumber}` : "Takeaway",
+          orderType === "Dine-In" && tableNumber
+            ? `Table ${tableNumber}`
+            : "Takeaway",
           orderType === "Dine-In" ? tableNumber : null,
         ]
       );
@@ -548,10 +626,11 @@ exports.createOrder = async (req, res) => {
           )
         ).rows[0];
       } else if (customerPhone) {
-        member = await upsertMember(client, {
+        const upserted = await upsertMember(client, {
           name: customerName,
           phone: customerPhone,
         });
+        member = upserted.member;
       }
 
       if (tier) {

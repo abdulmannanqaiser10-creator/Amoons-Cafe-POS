@@ -53,7 +53,10 @@ function useDocumentTitle() {
   const { pathname } = useLocation();
 
   useEffect(() => {
-    if (/^\/Digitalmenu-t[1-4]\/?$/i.test(pathname)) {
+    if (
+      /^\/Digitalmenu-t\d+/i.test(pathname) ||
+      /^\/s\/[^/]+\/t\/\d+/i.test(pathname)
+    ) {
       document.title = "Amoons — Digital Menu";
       return;
     }
@@ -85,14 +88,11 @@ function App() {
       <Route path="/" element={<Login />} />
 
       {/* Public QR digital menus — must stay before the catch-all */}
-      <Route path="/Digitalmenu-t1" element={<DigitalMenu />} />
-      <Route path="/Digitalmenu-t1/" element={<DigitalMenu />} />
-      <Route path="/Digitalmenu-t2" element={<DigitalMenu />} />
-      <Route path="/Digitalmenu-t2/" element={<DigitalMenu />} />
-      <Route path="/Digitalmenu-t3" element={<DigitalMenu />} />
-      <Route path="/Digitalmenu-t3/" element={<DigitalMenu />} />
-      <Route path="/Digitalmenu-t4" element={<DigitalMenu />} />
-      <Route path="/Digitalmenu-t4/" element={<DigitalMenu />} />
+      <Route path="/Digitalmenu-t1/*" element={<DigitalMenu />} />
+      <Route path="/Digitalmenu-t2/*" element={<DigitalMenu />} />
+      <Route path="/Digitalmenu-t3/*" element={<DigitalMenu />} />
+      <Route path="/Digitalmenu-t4/*" element={<DigitalMenu />} />
+      <Route path="/s/:slug/t/:tableNo/*" element={<DigitalMenu />} />
 
       <Route
         path="/home"

@@ -119,7 +119,7 @@ function applyOrderDiscount(subtotal, body = {}) {
 
 async function redeemLoyaltyForOrder(client, order, redeemPoints, userId) {
   const tier = findRewardTier(redeemPoints);
-  if (!tier) return { error: "Choose a valid reward tier (10, 20, or 50 points)." };
+  if (!tier) return { error: "Choose a valid reward tier (20 or 40 points)." };
 
   const { digits } = normalizePhone(order.customerPhone);
   if (!digits) {

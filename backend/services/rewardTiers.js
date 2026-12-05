@@ -1,8 +1,10 @@
 const REWARD_TIERS = [
-  { points: 10, discountPercent: 5, label: "5% off" },
-  { points: 20, discountPercent: 10, label: "10% off" },
-  { points: 50, discountPercent: 20, label: "20% off" },
+  { points: 20, discountPercent: 10, label: "10% Discount" },
+  { points: 40, discountPercent: 20, label: "20% Discount" },
 ];
+
+/** One-time signup bonus when a rewards account is created. */
+const REWARD_SIGNUP_BONUS = 10;
 
 /** Fixed earn rule: one completed + paid order → 10 points. */
 const REWARD_POINTS_PER_ORDER = 10;
@@ -20,6 +22,7 @@ function bestEligibleTier(balance) {
 module.exports = {
   REWARD_TIERS,
   REWARD_POINTS_PER_ORDER,
+  REWARD_SIGNUP_BONUS,
   findRewardTier,
   bestEligibleTier,
 };

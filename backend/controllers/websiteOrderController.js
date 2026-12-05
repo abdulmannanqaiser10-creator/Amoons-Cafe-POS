@@ -296,7 +296,7 @@ exports.create = async (req, res) => {
     if (redeemPoints > 0 && !tier) {
       return badRequest(
         res,
-        "Choose a valid reward tier (10, 20, or 50 points)."
+        "Choose a valid reward tier (20 or 40 points)."
       );
     }
     if (tier && !req.customer?.memberId) {
