@@ -18,10 +18,17 @@ const SEEN_KEY = "softpos.website-order-seen";
 const PENDING_STATUSES = new Set(["Pending", "pending"]);
 
 function isWebsiteOrder(order) {
+  const note = String(order?.note || "");
+  if (
+    /^DM-/i.test(String(order?.orderNumber || "")) ||
+    /Source:\s*Digital Menu/i.test(note)
+  ) {
+    return false;
+  }
   return (
     order?.channel === "Web" ||
-    !order?.createdBy ||
-    /website/i.test(order?.note || "")
+    /^WEB-/i.test(String(order?.orderNumber || "")) ||
+    /Source:\s*Website/i.test(note)
   );
 }
 
@@ -181,7 +188,32 @@ export default function WebsiteOrderAlert() {
   useEffect(() => {
     void poll();
     const timer = window.setInterval(() => void poll(), POLL_MS);
-    return () => window.clearInterval(timer);
+    const onOrderUpdated = (event) => {
+      const detail = event?.detail || {};
+      // Keep admin popup / queue aligned with Order Management status changes.
+      if (detail.id != null) {
+        setActive((current) => {
+          if (!current || Number(current.id) !== Number(detail.id)) return current;
+          if (detail.status && detail.status !== "Pending") return null;
+          return { ...current, status: detail.status || current.status };
+        });
+        setAlertingIds((current) => {
+          if (!current.has(Number(detail.id))) return current;
+          if (detail.status && detail.status !== "Pending") {
+            const next = new Set(current);
+            next.delete(Number(detail.id));
+            return next;
+          }
+          return current;
+        });
+      }
+      void poll();
+    };
+    window.addEventListener("softpos:order-updated", onOrderUpdated);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener("softpos:order-updated", onOrderUpdated);
+    };
   }, [poll]);
 
   // Continuous alert while any unaccepted website order remains.
@@ -475,9 +507,16 @@ export default function WebsiteOrderAlert() {
             className="woa-btn woa-btn--ghost"
             onClick={() => {
               const id = active.id;
+              stopWebsiteOrderAlert();
               setActive(null);
               // Open POS Current Order form for this website order.
-              navigate("/home", { state: { editOrderId: id } });
+              navigate("/home", {
+                state: {
+                  editOrderId: id,
+                  openSource: "admin-website-alert",
+                  openNonce: Date.now(),
+                },
+              });
             }}
             disabled={busy}
           >

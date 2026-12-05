@@ -1,5 +1,6 @@
 import { settingsApi } from "../api/client";
 import { buildEscPos } from "./escpos";
+import { getEscPosLogoBytes } from "./printLogo";
 import {
   printRawToNetwork,
   probeNetworkPrinter,
@@ -208,12 +209,15 @@ async function sendToCashier(cashier, kind, order, businessName) {
   }
 
   const business = sendToCashier._business || {};
+  const styleBase = styleFromSettings();
+  const logoBytes = await getEscPosLogoBytes(styleBase.paperWidth);
   const style = {
-    ...styleFromSettings(),
+    ...styleBase,
     businessName: businessName || business.name || "AMOONS",
     branchName: business.branchName || business.name || "AMOONS",
     businessAddress: business.address || "",
     businessTaxNumber: business.taxNumber || "",
+    logoBytes,
   };
   const bytes = buildEscPos(
     kind,
@@ -488,39 +492,37 @@ export function notificationAudioUnlocked() {
   }
 }
 
-const WEBSITE_ORDER_PHRASE = "New Order on Websites";
+const WEBSITE_ORDER_PHRASE = "New Order on Website";
 
-/** Spoken website-order alert. Prefer speech; fall back to a loud chime. */
-export function playWebsiteOrderAlert() {
-  if (typeof window === "undefined") return false;
-
-  if (window.speechSynthesis) {
-    try {
-      // Avoid stacking identical utterances when the loop fires while still speaking.
-      if (window.speechSynthesis.speaking || window.speechSynthesis.pending) {
-        return true;
-      }
-      const utterance = new window.SpeechSynthesisUtterance(WEBSITE_ORDER_PHRASE);
-      utterance.rate = 0.95;
-      utterance.pitch = 1;
-      utterance.volume = 1;
-      const voices = window.speechSynthesis.getVoices?.() || [];
-      const preferred =
-        voices.find((voice) => /en[-_]?(US|GB|AU)/i.test(voice.lang) && /female|zira|samantha|google/i.test(voice.name)) ||
-        voices.find((voice) => /^en/i.test(voice.lang)) ||
-        null;
-      if (preferred) utterance.voice = preferred;
-      window.speechSynthesis.speak(utterance);
-      return true;
-    } catch {
-      /* fall through to tone */
+function phraseForIncomingAlert(options = {}) {
+  const kind = String(options.kind || "website").toLowerCase();
+  if (kind === "digital" || kind === "digital-menu" || kind === "dine-in") {
+    const table = Number(options.tableNumber);
+    if (Number.isFinite(table) && table > 0) {
+      return `New order, table number ${table}`;
     }
+    return "New Digital Menu order";
   }
+  return WEBSITE_ORDER_PHRASE;
+}
 
+let alertGeneration = 0;
+let activeChimeContext = null;
+
+function playIncomingChime(generation) {
   const Ctx = window.AudioContext || window.webkitAudioContext;
   if (!Ctx) return playOrderAlertTone();
   try {
+    if (activeChimeContext) {
+      try {
+        activeChimeContext.close();
+      } catch {
+        /* ignore */
+      }
+      activeChimeContext = null;
+    }
     const context = new Ctx();
+    activeChimeContext = context;
     void context.resume?.();
     [880, 1174, 1396, 1174].forEach((frequency, index) => {
       const oscillator = context.createOscillator();
@@ -537,8 +539,12 @@ export function playWebsiteOrderAlert() {
       oscillator.stop(start + 0.22);
     });
     window.setTimeout(() => {
+      if (generation !== alertGeneration) return;
       try {
-        context.close();
+        if (activeChimeContext === context) {
+          context.close();
+          activeChimeContext = null;
+        }
       } catch {
         /* ignore */
       }
@@ -549,12 +555,70 @@ export function playWebsiteOrderAlert() {
   }
 }
 
+/**
+ * Spoken / chime alert for Digital Menu or Website intake.
+ * Prefer speech; fall back to a loud chime. Safe if audio is locked.
+ */
+export function playIncomingOrderAlert(options = {}) {
+  if (typeof window === "undefined") return false;
+  const generation = alertGeneration;
+  const phrase = phraseForIncomingAlert(options);
+
+  if (window.speechSynthesis) {
+    try {
+      // Avoid stacking identical utterances when the loop fires while still speaking.
+      if (window.speechSynthesis.speaking || window.speechSynthesis.pending) {
+        return true;
+      }
+      const utterance = new window.SpeechSynthesisUtterance(phrase);
+      utterance.rate = 0.95;
+      utterance.pitch = 1;
+      utterance.volume = 1;
+      const voices = window.speechSynthesis.getVoices?.() || [];
+      const preferred =
+        voices.find(
+          (voice) =>
+            /en[-_]?(US|GB|AU)/i.test(voice.lang) &&
+            /female|zira|samantha|google/i.test(voice.name)
+        ) ||
+        voices.find((voice) => /^en/i.test(voice.lang)) ||
+        null;
+      if (preferred) utterance.voice = preferred;
+      utterance.onend = () => {
+        /* noop — generation guard handled in stop */
+      };
+      if (generation !== alertGeneration) return false;
+      window.speechSynthesis.speak(utterance);
+      return true;
+    } catch {
+      /* fall through to tone */
+    }
+  }
+
+  if (generation !== alertGeneration) return false;
+  return playIncomingChime(generation);
+}
+
+/** Spoken website-order alert. Prefer speech; fall back to a loud chime. */
+export function playWebsiteOrderAlert() {
+  return playIncomingOrderAlert({ kind: "website" });
+}
+
 export function stopWebsiteOrderAlert() {
   if (typeof window === "undefined") return;
+  alertGeneration += 1;
   try {
     window.speechSynthesis?.cancel?.();
   } catch {
     /* ignore */
+  }
+  if (activeChimeContext) {
+    try {
+      activeChimeContext.close();
+    } catch {
+      /* ignore */
+    }
+    activeChimeContext = null;
   }
 }
 

@@ -330,7 +330,15 @@ async function resolveWebsiteLines(client, rawItems) {
       return { error: `${product.name} is marked unavailable.` };
     }
 
-    const price = Math.round(Number(product.price) * 100) / 100;
+    // Optional digital-menu size/add-on uplift (capped) + kitchen display name.
+    const extra = Math.max(
+      0,
+      Math.min(800, Math.round((Number(raw?.extraUnitPrice) || 0) * 100) / 100)
+    );
+    const price = Math.round((Number(product.price) + extra) * 100) / 100;
+    const displayName = String(raw?.displayName || product.name)
+      .trim()
+      .slice(0, 160) || product.name;
 
     if (product.trackStock) {
       const have = stock.get(product.id) ?? 0;
@@ -345,7 +353,7 @@ async function resolveWebsiteLines(client, rawItems) {
 
     items.push({
       productId: product.id,
-      name: product.name,
+      name: displayName,
       category: product.category,
       price,
       quantity,

@@ -384,6 +384,13 @@ exports.createOrder = async (req, res) => {
       return badRequest(res, "Payment method must be Cash or Card.");
     }
 
+    const orderType =
+      String(body.orderType || body.fulfillment || "Dine-In").trim() ===
+      "Takeaway"
+        ? "Takeaway"
+        : "Dine-In";
+    const channel = orderType === "Takeaway" ? "Takeaway" : "Dine-In";
+
     const clientKey = String(body.clientOrderKey || body.externalOrderId || "")
       .trim()
       .slice(0, 80);
@@ -428,7 +435,8 @@ exports.createOrder = async (req, res) => {
 
     const noteParts = [
       "Source: Digital Menu",
-      `Table: ${tableNumber}`,
+      `Fulfillment: ${orderType}`,
+      orderType === "Dine-In" ? `Table: ${tableNumber}` : null,
       tier ? `Redeemed: ${tier.points} pts → ${tier.label}` : null,
       body.notes ? `Notes: ${String(body.notes).trim()}` : null,
       clientKey ? `ClientKey: ${clientKey}` : null,
@@ -475,17 +483,18 @@ exports.createOrder = async (req, res) => {
            (order_number, customer_name, customer_phone, channel, status, payment_method,
             payment_status, amount_paid, subtotal, discount_amount, discount_type, discount_percent,
             discount_after_tax, tax_rate, tax_amount, total,
-            note, delivery_address, created_by)
+            note, delivery_address, table_number, created_by)
          VALUES (
            'DM-' || to_char(now(), 'YYMMDD') || '-' ||
              lpad(nextval('order_number_seq')::text, 5, '0'),
-           $1, $2, 'Dine-In', 'Pending', $3, $4, $5, $6, $7, $8, $9, false,
-           $10, $11, $12, $13, $14, NULL
+           $1, $2, $3, 'Pending', $4, $5, $6, $7, $8, $9, $10, false,
+           $11, $12, $13, $14, $15, $16, NULL
          )
          RETURNING id, order_number AS "orderNumber"`,
         [
           customerName,
           customerPhone || null,
+          channel,
           paymentMethod,
           paymentStatus,
           amountPaid,
@@ -497,7 +506,8 @@ exports.createOrder = async (req, res) => {
           tax.taxAmount,
           total,
           noteParts.join(" · ").slice(0, 500) || null,
-          `Table ${tableNumber}`,
+          orderType === "Dine-In" ? `Table ${tableNumber}` : "Takeaway",
+          orderType === "Dine-In" ? tableNumber : null,
         ]
       );
 
@@ -566,8 +576,8 @@ exports.createOrder = async (req, res) => {
       totals = {
         orderId,
         orderNumber,
-        tableNumber,
-        channel: "Dine-In",
+        tableNumber: orderType === "Dine-In" ? tableNumber : null,
+        channel,
         subtotal,
         discountAmount,
         discountPercent,
@@ -614,6 +624,120 @@ exports.createOrder = async (req, res) => {
       message: "Order received",
       order: totals,
     });
+  } catch (error) {
+    serverError(res, error);
+  }
+};
+
+/* ------------------------------------------------------------------ */
+/* Table service requests (Call Waiter / Request Bill)                 */
+/* ------------------------------------------------------------------ */
+
+exports.createServiceRequest = async (req, res) => {
+  try {
+    const tableNumber = parseTable(req.body?.tableNumber);
+    if (!tableNumber) {
+      return badRequest(res, "A valid table number (1–4) is required.");
+    }
+    const typeRaw = String(req.body?.type || req.body?.requestType || "")
+      .trim()
+      .toLowerCase();
+    const requestType =
+      typeRaw === "request_bill" || typeRaw === "bill"
+        ? "request_bill"
+        : typeRaw === "call_waiter" || typeRaw === "waiter"
+          ? "call_waiter"
+          : null;
+    if (!requestType) {
+      return badRequest(res, "Request type must be call_waiter or request_bill.");
+    }
+    const note = String(req.body?.note || "").trim().slice(0, 240) || null;
+
+    // Soft-dedupe: ignore identical pending request within 60s.
+    const recent = await db.query(
+      `SELECT id FROM table_service_requests
+        WHERE table_number = $1
+          AND request_type = $2
+          AND status = 'Pending'
+          AND created_at > now() - interval '60 seconds'
+        LIMIT 1`,
+      [tableNumber, requestType]
+    );
+    if (recent.rowCount) {
+      return res.status(200).json({
+        message:
+          requestType === "call_waiter"
+            ? "Waiter already notified."
+            : "Bill request already sent.",
+        request: {
+          id: recent.rows[0].id,
+          tableNumber,
+          type: requestType,
+          status: "Pending",
+        },
+      });
+    }
+
+    const inserted = await db.query(
+      `INSERT INTO table_service_requests (table_number, request_type, note)
+       VALUES ($1, $2, $3)
+       RETURNING id, table_number AS "tableNumber", request_type AS type,
+                 status, note, created_at AS "createdAt"`,
+      [tableNumber, requestType, note]
+    );
+
+    return res.status(201).json({
+      message:
+        requestType === "call_waiter"
+          ? "Waiter has been called."
+          : "Bill request sent to the counter.",
+      request: inserted.rows[0],
+    });
+  } catch (error) {
+    serverError(res, error);
+  }
+};
+
+exports.listServiceRequests = async (req, res) => {
+  try {
+    const status = String(req.query.status || "Pending").trim() || "Pending";
+    const result = await db.query(
+      `SELECT id,
+              table_number AS "tableNumber",
+              request_type AS type,
+              status,
+              note,
+              created_at AS "createdAt",
+              resolved_at AS "resolvedAt"
+         FROM table_service_requests
+        WHERE ($1 = 'all' OR status = $1)
+        ORDER BY created_at DESC
+        LIMIT 40`,
+      [status]
+    );
+    return res.json({ requests: result.rows });
+  } catch (error) {
+    serverError(res, error);
+  }
+};
+
+exports.resolveServiceRequest = async (req, res) => {
+  try {
+    const id = Math.trunc(Number(req.params.id));
+    if (!Number.isInteger(id) || id < 1) {
+      return badRequest(res, "Invalid request id.");
+    }
+    const result = await db.query(
+      `UPDATE table_service_requests
+          SET status = 'Resolved', resolved_at = now()
+        WHERE id = $1
+        RETURNING id, table_number AS "tableNumber", request_type AS type,
+                  status, note, created_at AS "createdAt",
+                  resolved_at AS "resolvedAt"`,
+      [id]
+    );
+    if (!result.rowCount) return res.status(404).json({ message: "Request not found." });
+    return res.json({ request: result.rows[0] });
   } catch (error) {
     serverError(res, error);
   }

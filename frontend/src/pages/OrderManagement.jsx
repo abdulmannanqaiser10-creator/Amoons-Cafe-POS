@@ -124,32 +124,37 @@ function OrderManagement({ mode = "staff" } = {}) {
         if (incoming.length) {
           incoming.forEach((order) => knownIdsRef.current.add(order.id));
           const order = incoming[0];
+          const note = String(order.note || "");
+          const isDigital =
+            /^DM-/i.test(String(order.orderNumber || "")) ||
+            /Source:\s*Digital Menu/i.test(note);
           const isWeb =
-            order.channel === "Web" ||
-            !order.createdBy ||
-            /website/i.test(order.note || "");
-          setNotice({
-            type: "success",
-            text: isWeb
-              ? `New Web order ${order.orderNumber}`
-              : `New order ${order.orderNumber}`,
-          });
-          window.setTimeout(() => setNotice(null), 4500);
-          if (isWeb) playOrderAlertTone();
-          if (
-            "Notification" in window &&
-            Notification.permission === "granted"
-          ) {
-            new Notification(
-              isWeb
-                ? `Web order ${order.orderNumber}`
-                : `New order ${order.orderNumber}`,
-              {
+            !isDigital &&
+            (order.channel === "Web" ||
+              /^WEB-/i.test(String(order.orderNumber || "")) ||
+              /Source:\s*Website/i.test(note));
+
+          // Website + Digital Menu alerts belong only on Cashier POS Home.
+          // Admin (and OM pages) must never popup/sound for those intakes.
+          if (isDigital || isWeb || isAdmin) {
+            /* silent — PosWebsiteOrderNotice on /home owns these */
+          } else {
+            setNotice({
+              type: "success",
+              text: `New order ${order.orderNumber}`,
+            });
+            window.setTimeout(() => setNotice(null), 4500);
+            playOrderAlertTone();
+            if (
+              "Notification" in window &&
+              Notification.permission === "granted"
+            ) {
+              new Notification(`New order ${order.orderNumber}`, {
                 body: `${formatMoney(order.total)} · ${order.channel}${
                   order.customerName ? ` · ${order.customerName}` : ""
                 }`,
-              }
-            );
+              });
+            }
           }
         }
         rows.forEach((order) => knownIdsRef.current.add(order.id));
@@ -163,7 +168,7 @@ function OrderManagement({ mode = "staff" } = {}) {
       setError(errorMessage(problem, "Could not load orders."));
       setStatus((current) => (current === "loading" ? "error" : current));
     }
-  }, [applied, page, pageSize]);
+  }, [applied, page, pageSize, isAdmin]);
 
   useEffect(() => {
     load();
@@ -358,10 +363,23 @@ function OrderManagement({ mode = "staff" } = {}) {
     if (!action || !newStatus) return;
     setBusy(true);
     try {
-      await ordersApi.updateStatus(action.id, newStatus);
+      const updated = await ordersApi.updateStatus(action.id, newStatus);
       setAction(null);
       showNotice("success", `${action.orderNumber} status updated.`);
+      window.dispatchEvent(
+        new CustomEvent("softpos:order-updated", {
+          detail: {
+            id: action.id,
+            orderNumber: action.orderNumber,
+            status: updated?.status || newStatus,
+            channel: action.channel || updated?.channel,
+          },
+        })
+      );
       await load({ silent: true });
+      if (selected?.id === action.id) {
+        setSelected(updated || (await ordersApi.get(action.id)));
+      }
     } catch (problem) {
       showNotice("error", errorMessage(problem, "Could not update order status."));
     } finally {

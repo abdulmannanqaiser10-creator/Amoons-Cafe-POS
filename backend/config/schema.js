@@ -30,6 +30,7 @@ const REQUIRED_TABLES = [
   "suppliers",
   "purchases",
   "purchase_items",
+  "table_service_requests",
 ];
 
 const STEPS = [
@@ -339,6 +340,7 @@ const STEPS = [
       ALTER TABLE recipes ADD COLUMN IF NOT EXISTS is_active BOOLEAN NOT NULL DEFAULT true;
       ALTER TABLE recipes ADD COLUMN IF NOT EXISTS category VARCHAR(80);
       ALTER TABLE recipes ADD COLUMN IF NOT EXISTS prep_time_minutes INTEGER;
+      ALTER TABLE recipes ADD COLUMN IF NOT EXISTS cook_time_minutes INTEGER;
       ALTER TABLE recipes ADD COLUMN IF NOT EXISTS servings INTEGER DEFAULT 1;
       ALTER TABLE recipes ADD COLUMN IF NOT EXISTS image_url TEXT;
 
@@ -576,6 +578,27 @@ const STEPS = [
 
       ALTER TABLE loyalty_members
         ADD COLUMN IF NOT EXISTS verified_at TIMESTAMPTZ;
+    `,
+  },
+  {
+    name: "table-service-requests",
+    sql: `
+      CREATE TABLE IF NOT EXISTS table_service_requests (
+        id           SERIAL PRIMARY KEY,
+        table_number INTEGER NOT NULL CHECK (table_number BETWEEN 1 AND 99),
+        request_type VARCHAR(32) NOT NULL,
+        status       VARCHAR(20) NOT NULL DEFAULT 'Pending',
+        note         TEXT,
+        created_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
+        resolved_at  TIMESTAMPTZ,
+        CONSTRAINT table_service_requests_type_check
+          CHECK (request_type IN ('call_waiter', 'request_bill')),
+        CONSTRAINT table_service_requests_status_check
+          CHECK (status IN ('Pending', 'Resolved', 'Cancelled'))
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_table_service_requests_pending
+        ON table_service_requests (status, created_at DESC);
     `,
   },
   {

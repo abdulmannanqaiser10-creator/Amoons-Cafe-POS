@@ -41,6 +41,16 @@ function validateCustomerPhone(value) {
   return null;
 }
 
+function validateCustomerEmail(value) {
+  const email = String(value ?? "").trim();
+  if (!email) return "Email address is required.";
+  if (email.length > 160) return "Email address is too long.";
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    return "Enter a valid email address.";
+  }
+  return null;
+}
+
 function websiteTaxRate(paymentMethod) {
   if (paymentMethod === "Bank Transfer") return 8;
   if (paymentMethod === "Cash") return 15;
@@ -142,6 +152,89 @@ async function redeemWebsitePoints(client, memberId, orderId, tier) {
 }
 
 /**
+ * Website / storefront status lookup for a Soft-POS order.
+ * Accepts numeric id or WEB-/DM- order number so the storefront stays in sync
+ * with cashier status changes in Order Management / POS.
+ */
+exports.getStatus = async (req, res) => {
+  try {
+    const ref = String(req.params.ref || "").trim();
+    if (!ref) return badRequest(res, "Order reference is required.");
+
+    const phoneDigits = normalizePhone(
+      req.query.phone || req.headers["x-customer-phone"] || ""
+    ).digits;
+    if (!phoneDigits || phoneDigits.length < 10) {
+      return badRequest(
+        res,
+        "Phone number is required to track this order."
+      );
+    }
+
+    const byId = /^\d+$/.test(ref);
+    const result = await db.query(
+      byId
+        ? `SELECT id, order_number, status, channel, payment_status, payment_method,
+                  total, customer_name, customer_phone, created_at, updated_at, note
+             FROM orders WHERE id = $1`
+        : `SELECT id, order_number, status, channel, payment_status, payment_method,
+                  total, customer_name, customer_phone, created_at, updated_at, note
+             FROM orders
+            WHERE order_number = $1
+               OR order_number ILIKE $2`,
+      byId ? [Number(ref)] : [ref, `%${ref}%`]
+    );
+
+    if (!result.rowCount) {
+      return res.status(404).json({ message: "Order not found." });
+    }
+
+    const row = result.rows[0];
+    const orderPhone = normalizePhone(row.customer_phone).digits;
+    const phoneTail = phoneDigits.slice(-10);
+    const orderTail = orderPhone.slice(-10);
+    if (!orderPhone || (phoneTail !== orderTail && !orderPhone.endsWith(phoneDigits) && !phoneDigits.endsWith(orderPhone))) {
+      return res.status(404).json({ message: "Order not found." });
+    }
+
+    const note = String(row.note || "");
+    const isWebsite =
+      row.channel === "Web" ||
+      /^WEB-/i.test(String(row.order_number || "")) ||
+      /^AMN-/i.test(String(row.order_number || "")) ||
+      /Source:\s*Website/i.test(note);
+    const isDigital =
+      /^DM-/i.test(String(row.order_number || "")) ||
+      /Source:\s*Digital Menu/i.test(note);
+
+    if (!isWebsite && !isDigital) {
+      return res.status(404).json({ message: "Order not found." });
+    }
+
+    return res.json({
+      order: {
+        id: row.id,
+        orderNumber: row.order_number,
+        status: row.status,
+        channel: row.channel,
+        paymentStatus: row.payment_status,
+        paymentMethod: row.payment_method,
+        total: Number(row.total) || 0,
+        customerName: row.customer_name,
+        customerPhone: orderPhone
+          ? `${"*".repeat(Math.max(0, orderPhone.length - 4))}${orderPhone.slice(-4)}`
+          : "",
+        createdAt: row.created_at,
+        updatedAt: row.updated_at,
+        source: isDigital ? "digital-menu" : "website",
+      },
+    });
+  } catch (error) {
+    serverError(res, error);
+  }
+};
+
+/**
  * Public website checkout → Soft-POS Order Management.
  */
 exports.create = async (req, res) => {
@@ -151,6 +244,8 @@ exports.create = async (req, res) => {
     const phoneError = validateCustomerPhone(body.customerPhone);
     if (phoneError) return badRequest(res, phoneError);
     if (!customerName) return badRequest(res, "Customer name is required.");
+    const emailError = validateCustomerEmail(body.email);
+    if (emailError) return badRequest(res, emailError);
 
     const customerPhone = normalizePhone(body.customerPhone).raw;
     const fulfillment =
@@ -222,7 +317,7 @@ exports.create = async (req, res) => {
       bankTransfer ? "Payment: Bank Transfer · Pending Verification" : null,
       paymentReceipt ? "Receipt uploaded for verification" : null,
       body.notes ? `Notes: ${String(body.notes).trim()}` : null,
-      email ? `Email: ${email}` : null,
+      `Email: ${email}`,
       body.externalOrderId
         ? `WebRef: ${String(body.externalOrderId).trim()}`
         : null,

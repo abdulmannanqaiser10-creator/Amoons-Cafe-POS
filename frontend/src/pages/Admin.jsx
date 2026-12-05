@@ -14,13 +14,13 @@ import StaffManagement from "./admin/StaffManagement";
 import BusinessSettings from "./admin/BusinessSettings";
 import Integrations from "./admin/Integrations";
 import OrderManagement from "./OrderManagement";
-import WebsiteOrderAlert from "../components/admin/WebsiteOrderAlert";
 import LexcoreCredit from "../components/LexcoreCredit";
 import { touchCatalogue, useMenu } from "../components/MenuProvider";
 import { adminApi, authApi, companyApi, errorMessage, logoutSession } from "../api/client";
 import {
   BagIcon,
   BellIcon,
+  BookIcon,
   ChartIcon,
   ClipboardIcon,
   CutleryIcon,
@@ -29,6 +29,7 @@ import {
   MapPinIcon,
   PowerIcon,
   SearchIcon,
+  ShieldIcon,
   TrendingIcon,
   UsbIcon,
   UserIcon,
@@ -41,12 +42,12 @@ const NAV_ITEMS = [
   { to: "/admin/orders", label: "Orders", Glyph: ClipboardIcon },
   { to: "/admin/menu", label: "Menu Items", Glyph: CutleryIcon },
   { to: "/admin/categories", label: "Categories", Glyph: FlagIcon },
-  { to: "/admin/recipes", label: "Recipes", Glyph: CutleryIcon },
+  { to: "/admin/recipes", label: "Recipes", Glyph: BookIcon },
   { to: "/admin/inventory", label: "Inventory", Glyph: BagIcon },
   { to: "/admin/tables", label: "Tables", Glyph: MapPinIcon },
   { to: "/admin/customers", label: "Customers", Glyph: UserIcon },
   { to: "/admin/rewards", label: "Rewards", Glyph: WalletIcon },
-  { to: "/admin/staff", label: "Staff", Glyph: UserIcon },
+  { to: "/admin/staff", label: "Staff", Glyph: ShieldIcon },
   { to: "/admin/settings", label: "Settings", Glyph: GearIcon },
   { to: "/admin/integrations", label: "Integrations", Glyph: UsbIcon },
   { to: "/admin/reports", label: "Reports", Glyph: TrendingIcon },
@@ -275,9 +276,13 @@ function Admin() {
       <aside className="ad-rail" aria-label="Admin navigation">
         <div className="ad-rail-head">
           <div className="ad-rail-brand-wrap" title={brandName}>
-            <span className="ad-rail-brand ad-rail-brand--est ad-rail-brand--text-only">
-              <strong className="ad-rail-est">{brandName}</strong>
-              <small>Admin Panel</small>
+            <span className="ad-rail-brand ad-rail-brand--logo">
+              <img
+                className="ad-rail-logo"
+                src="/logo.png"
+                alt="Amoons"
+                decoding="async"
+              />
             </span>
           </div>
           <button
@@ -448,8 +453,6 @@ function Admin() {
             </div>
           </div>
         </header>
-
-        <WebsiteOrderAlert />
 
         <div className="ad-content">
           <Routes>

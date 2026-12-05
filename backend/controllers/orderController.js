@@ -49,6 +49,17 @@ const serverError = (res, error) => {
   res.status(500).json({ message: "Server error" });
 };
 
+/**
+ * Staff may open/edit their own till orders plus external intake
+ * (Website / Digital Menu) where created_by is NULL. Admins see all.
+ */
+function canAccessOrder(user, order) {
+  if (!user || !order) return false;
+  if (user.role === "admin") return true;
+  if (order.createdBy == null || order.createdBy === "") return true;
+  return Number(order.createdBy) === Number(user.id);
+}
+
 function toNumber(value) {
   const n = Number(value);
   return Number.isFinite(n) ? n : 0;
@@ -617,7 +628,7 @@ exports.getOne = async (req, res) => {
     const order = await fetchOrder(req.params.id);
 
     if (!order) return notFound(res);
-    if (req.user.role !== "admin" && Number(order.createdBy) !== Number(req.user.id)) {
+    if (!canAccessOrder(req.user, order)) {
       return notFound(res);
     }
 
@@ -779,7 +790,7 @@ exports.update = async (req, res) => {
   try {
     const existing = await fetchOrder(req.params.id);
     if (!existing) return notFound(res);
-    if (req.user.role !== "admin" && Number(existing.createdBy) !== Number(req.user.id)) {
+    if (!canAccessOrder(req.user, existing)) {
       return notFound(res);
     }
 
@@ -1107,7 +1118,7 @@ exports.complete = async (req, res) => {
   try {
     const existing = await fetchOrder(req.params.id);
     if (!existing) return notFound(res);
-    if (req.user.role !== "admin" && Number(existing.createdBy) !== Number(req.user.id)) {
+    if (!canAccessOrder(req.user, existing)) {
       return notFound(res);
     }
 

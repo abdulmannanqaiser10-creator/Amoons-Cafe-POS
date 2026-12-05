@@ -1,5 +1,29 @@
 import { useEffect, useMemo, useState } from "react";
 import { useLocation } from "react-router-dom";
+import {
+  ArrowLeft,
+  Banknote,
+  Check,
+  ChevronRight,
+  CreditCard,
+  Gift,
+  Heart,
+  Home,
+  Menu as MenuIcon,
+  MoreHorizontal,
+  Phone,
+  Plus,
+  Receipt,
+  Search,
+  ShoppingBag,
+  Smartphone,
+  Star,
+  Store,
+  Trash2,
+  UtensilsCrossed,
+  Wallet,
+  X,
+} from "lucide-react";
 
 import {
   digitalMenuApi,
@@ -7,8 +31,40 @@ import {
   parseTableFromPath,
   getCustomerToken,
 } from "../../api/digitalMenu";
-import { eligibleRewardTiers, REWARD_TIERS } from "../../data/rewardTiers";
 import "./DigitalMenu.css";
+
+const CART_KEY = "amoons.dm.cart.v3";
+const TAX_RATE = 0.1;
+
+const SIZE_OPTIONS = [
+  { id: "Regular", label: "Regular", extra: 0 },
+  { id: "Large", label: "Large", extra: 100 },
+  { id: "XL", label: "XL", extra: 180 },
+];
+
+const ADDON_OPTIONS = [
+  { id: "extra_shot", label: "Extra Shot", price: 100 },
+  { id: "caramel", label: "Caramel Syrup", price: 80 },
+];
+
+const PAYMENT_OPTIONS = [
+  { id: "Cash", label: "Cash", icon: Banknote, api: "Cash" },
+  { id: "Card", label: "Card", icon: CreditCard, api: "Card" },
+  { id: "Digital Payment", label: "Digital Payment", icon: Smartphone, api: "Card" },
+  { id: "Pay at Counter", label: "Pay at Counter", icon: Wallet, api: "Cash" },
+];
+
+const LOCAL_FOOD_IMAGES = [
+  "/products/hot-cappuccino.png",
+  "/products/hot-coffee.png",
+  "/products/cold-coffee.png",
+  "/products/chocolate-frappe.png",
+  "/products/hot-tea.png",
+  "/products/mint-mojito.png",
+  "/products/blue-mojito.png",
+  "/products/passion-ice-tea.png",
+  "/products/peach-ice-tea.png",
+];
 
 function errorText(error, fallback) {
   return (
@@ -19,38 +75,162 @@ function errorText(error, fallback) {
   );
 }
 
-function ProductArt({ name, category }) {
-  const letter = String(name || category || "A").slice(0, 1).toUpperCase();
+function resolveFoodImage(name = "", category = "", imageUrl = "") {
+  const direct = String(imageUrl || "").trim();
+  if (direct) return direct;
+  const key = `${name} ${category}`.toLowerCase();
+  if (/cappuccino/.test(key)) return "/products/hot-cappuccino.png";
+  if (/frappe|chocolate/.test(key)) return "/products/chocolate-frappe.png";
+  if (/cold|iced|affogato|ice tea|ice-tea/.test(key)) return "/products/cold-coffee.png";
+  if (/mint|mojito/.test(key)) return "/products/mint-mojito.png";
+  if (/blue/.test(key)) return "/products/blue-mojito.png";
+  if (/passion/.test(key)) return "/products/passion-ice-tea.png";
+  if (/peach/.test(key)) return "/products/peach-ice-tea.png";
+  if (/matcha|latte|americano|espresso|mocha|coffee/.test(key)) {
+    return "/products/hot-coffee.png";
+  }
+  if (/tea/.test(key)) return "/products/hot-tea.png";
+  const hash = Array.from(String(name || category || "a")).reduce(
+    (sum, char) => sum + char.charCodeAt(0),
+    0
+  );
+  return LOCAL_FOOD_IMAGES[hash % LOCAL_FOOD_IMAGES.length];
+}
+
+function loadCart() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(CART_KEY) || "[]");
+    return Array.isArray(raw) ? raw : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveCart(cart) {
+  try {
+    localStorage.setItem(CART_KEY, JSON.stringify(cart));
+  } catch {
+    /* ignore */
+  }
+}
+
+function buildDisplayName(name, size, addons) {
+  const parts = [String(name || "").trim()];
+  if (size && size !== "Regular") parts[0] = `${parts[0]} (${size})`;
+  else if (size) parts[0] = `${parts[0]} (${size})`;
+  const addonNames = (addons || []).map((a) => a.label).filter(Boolean);
+  if (addonNames.length) parts.push(`+ ${addonNames.join(", ")}`);
+  return parts.join(" ").trim();
+}
+
+function lineKey(productId, size, addons, note) {
+  const addonKey = (addons || [])
+    .map((a) => a.id)
+    .sort()
+    .join(",");
+  return `${productId}|${size}|${addonKey}|${String(note || "").trim()}`;
+}
+
+function ProductArt({ name, category, imageUrl, alt = "", className = "" }) {
+  const src = resolveFoodImage(name, category, imageUrl);
   return (
-    <div className="dm-art" aria-hidden="true">
-      <span>{letter}</span>
+    <img
+      className={className || "dm-art-img"}
+      src={src}
+      alt={alt || name || ""}
+      loading="lazy"
+      onError={(event) => {
+        event.currentTarget.onerror = null;
+        event.currentTarget.src = "/products/hot-cappuccino.png";
+      }}
+    />
+  );
+}
+
+function BrandMark({ compact = false }) {
+  return (
+    <div className={`dm-brand-mark${compact ? " dm-brand-mark--compact" : ""}`}>
+      <strong>AMOONS</strong>
+      <span>EST. 2024</span>
     </div>
+  );
+}
+
+function BottomNav({ phase, cartCount, onNavigate }) {
+  const items = [
+    { id: "home", label: "Home", icon: Home },
+    { id: "menu", label: "Menu", icon: MenuIcon, badge: cartCount },
+    { id: "rewards", label: "Rewards", icon: Gift },
+    { id: "more", label: "More", icon: MoreHorizontal },
+  ];
+  const active =
+    phase === "detail" || phase === "cart" || phase === "checkout"
+      ? "menu"
+      : phase === "done"
+        ? "home"
+        : phase;
+
+  return (
+    <nav className="dm-bottom-nav" aria-label="Primary">
+      {items.map((item) => {
+        const Icon = item.icon;
+        const on = active === item.id;
+        return (
+          <button
+            key={item.id}
+            type="button"
+            className={`dm-nav-item${on ? " dm-nav-item--on" : ""}`}
+            onClick={() => onNavigate(item.id)}
+          >
+            <span className="dm-nav-icon-wrap">
+              <Icon size={20} strokeWidth={1.75} aria-hidden="true" />
+              {item.badge > 0 ? <em className="dm-nav-badge">{item.badge}</em> : null}
+            </span>
+            <span>{item.label}</span>
+          </button>
+        );
+      })}
+    </nav>
   );
 }
 
 export default function DigitalMenu() {
   const location = useLocation();
-  const tableNumber = parseTableFromPath(location.pathname);
+  const pathTable = parseTableFromPath(location.pathname);
 
-  const [phase, setPhase] = useState("landing"); // landing | menu | cart | checkout | done
+  const [phase, setPhase] = useState("home");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [catalogue, setCatalogue] = useState(null);
   const [category, setCategory] = useState("All");
-  const [cart, setCart] = useState([]);
+  const [query, setQuery] = useState("");
+  const [cart, setCart] = useState(() => loadCart());
   const [customer, setCustomer] = useState(null);
 
-  const [checkout, setCheckout] = useState({
-    name: "",
-    phone: "",
-    paymentMethod: "Cash",
-    redeemPoints: 0,
-  });
-  const [showRewardsPopup, setShowRewardsPopup] = useState(false);
-  const [rewardsForm, setRewardsForm] = useState({ name: "", phone: "" });
+  const [selectedProduct, setSelectedProduct] = useState(null);
+  const [detailSize, setDetailSize] = useState("Regular");
+  const [detailAddons, setDetailAddons] = useState([]);
+  const [detailNote, setDetailNote] = useState("");
+  const [detailQty, setDetailQty] = useState(1);
+  const [favorited, setFavorited] = useState(false);
+
+  const [orderType, setOrderType] = useState("Dine-In");
+  const [checkoutTable, setCheckoutTable] = useState(pathTable);
+  const [paymentUi, setPaymentUi] = useState("Cash");
   const [submitting, setSubmitting] = useState(false);
   const [confirmation, setConfirmation] = useState(null);
   const [notice, setNotice] = useState("");
+  const [rewardsPhone, setRewardsPhone] = useState("");
+  const [rewardsName, setRewardsName] = useState("");
+  const [serviceBusy, setServiceBusy] = useState("");
+
+  useEffect(() => {
+    saveCart(cart);
+  }, [cart]);
+
+  useEffect(() => {
+    setCheckoutTable(pathTable);
+  }, [pathTable]);
 
   useEffect(() => {
     let active = true;
@@ -58,7 +238,7 @@ export default function DigitalMenu() {
       setLoading(true);
       setError("");
       try {
-        const data = await digitalMenuApi.catalogue(tableNumber);
+        const data = await digitalMenuApi.catalogue(pathTable);
         if (!active) return;
         setCatalogue(data);
         if (getCustomerToken()) {
@@ -66,11 +246,13 @@ export default function DigitalMenu() {
             const me = await digitalMenuApi.me();
             if (active && me?.customer) {
               setCustomer(me.customer);
-              setCheckout((c) => ({
-                ...c,
-                name: me.customer.name || c.name,
-                phone: me.customer.phone || c.phone,
-              }));
+              setRewardsName(me.customer.name || "");
+              const digits = String(me.customer.phone || "").replace(/\D/g, "");
+              setRewardsPhone(
+                digits.startsWith("92") && digits.length >= 12
+                  ? digits.slice(-10)
+                  : digits.slice(-10)
+              );
             }
           } catch {
             /* guest ok */
@@ -85,7 +267,12 @@ export default function DigitalMenu() {
     return () => {
       active = false;
     };
-  }, [tableNumber]);
+  }, [pathTable]);
+
+  const toast = (message) => {
+    setNotice(message);
+    window.setTimeout(() => setNotice(""), 2200);
+  };
 
   const products = catalogue?.products || [];
   const categories = useMemo(
@@ -94,66 +281,118 @@ export default function DigitalMenu() {
   );
 
   const visible = useMemo(() => {
+    const needle = query.trim().toLowerCase();
     const sellable = products.filter((p) => p.canSell !== false);
-    if (category === "All") return sellable;
-    return sellable.filter((p) => p.category === category);
-  }, [products, category]);
+    const byCategory =
+      category === "All"
+        ? sellable
+        : sellable.filter((p) => p.category === category);
+    if (!needle) return byCategory;
+    return byCategory.filter((p) => {
+      const hay = `${p.name || ""} ${p.description || ""} ${p.category || ""}`.toLowerCase();
+      return hay.includes(needle);
+    });
+  }, [products, category, query]);
 
-  const cartCount = cart.reduce((sum, line) => sum + line.quantity, 0);
+  const cartCount = cart.reduce((sum, line) => sum + Number(line.quantity || 0), 0);
   const cartSubtotal = cart.reduce(
-    (sum, line) => sum + line.quantity * line.price,
+    (sum, line) => sum + Number(line.quantity || 0) * Number(line.price || 0),
     0
   );
+  const cartTax = Math.round(cartSubtotal * TAX_RATE * 100) / 100;
+  const cartTotal = Math.round((cartSubtotal + cartTax) * 100) / 100;
 
-  const suggestions = useMemo(() => {
-    if (!cart.length) return [];
-    const inCart = new Set(cart.map((l) => l.id));
-    const last = cart[cart.length - 1];
-    const same = products.filter(
-      (p) => p.canSell !== false && p.category === last.category && !inCart.has(p.id)
-    );
-    const others = products.filter(
-      (p) => p.canSell !== false && !inCart.has(p.id) && p.category !== last.category
-    );
-    return [...same, ...others].slice(0, 4);
-  }, [cart, products]);
+  const sizeExtra =
+    SIZE_OPTIONS.find((s) => s.id === detailSize)?.extra || 0;
+  const addonExtra = detailAddons.reduce((sum, a) => sum + Number(a.price || 0), 0);
+  const detailUnit =
+    Math.round(
+      (Number(selectedProduct?.price || 0) + sizeExtra + addonExtra) * 100
+    ) / 100;
+  const detailTotal = Math.round(detailUnit * detailQty * 100) / 100;
 
-  const redeemTier =
-    checkout.redeemPoints > 0
-      ? REWARD_TIERS.find((t) => t.points === checkout.redeemPoints)
-      : null;
-  const discountAmount = redeemTier
-    ? Math.round(((cartSubtotal * redeemTier.discountPercent) / 100) * 100) / 100
-    : 0;
-  const afterDiscount = Math.max(0, cartSubtotal - discountAmount);
-  const taxRate = checkout.paymentMethod === "Card" ? 8 : 15;
-  const taxAmount = Math.round(afterDiscount * (taxRate / 100) * 100) / 100;
-  const total = Math.round((afterDiscount + taxAmount) * 100) / 100;
+  const openDetail = (product) => {
+    setSelectedProduct(product);
+    setDetailSize("Regular");
+    setDetailAddons([]);
+    setDetailNote("");
+    setDetailQty(1);
+    setFavorited(false);
+    setPhase("detail");
+  };
 
-  const addToCart = (product) => {
+  const pushCartLine = (line) => {
     setCart((current) => {
-      const existing = current.find((line) => line.id === product.id);
+      const existing = current.find((row) => row.id === line.id);
       if (existing) {
-        return current.map((line) =>
-          line.id === product.id
-            ? { ...line, quantity: line.quantity + 1 }
-            : line
+        return current.map((row) =>
+          row.id === line.id
+            ? { ...row, quantity: row.quantity + line.quantity }
+            : row
         );
       }
-      return [
-        ...current,
-        {
-          id: product.id,
-          name: product.name,
-          price: Number(product.price),
-          category: product.category,
-          imageUrl: product.imageUrl,
-          quantity: 1,
-        },
-      ];
+      return [...current, line];
     });
-    setNotice(`${product.name} added`);
-    window.setTimeout(() => setNotice(""), 1600);
+  };
+
+  const quickAdd = (product) => {
+    const basePrice = Number(product.price) || 0;
+    const size = "Regular";
+    const addons = [];
+    const note = "";
+    const id = lineKey(product.id, size, addons, note);
+    const displayName = buildDisplayName(product.name, size, addons);
+    pushCartLine({
+      id,
+      productId: product.id,
+      name: product.name,
+      price: basePrice,
+      basePrice,
+      size,
+      addons,
+      note,
+      quantity: 1,
+      imageUrl: product.imageUrl,
+      category: product.category,
+      extraUnitPrice: 0,
+      displayName,
+    });
+    toast(`${product.name} added`);
+  };
+
+  const addDetailToCart = () => {
+    if (!selectedProduct) return;
+    const basePrice = Number(selectedProduct.price) || 0;
+    const extraUnitPrice = sizeExtra + addonExtra;
+    const unitPrice = Math.round((basePrice + extraUnitPrice) * 100) / 100;
+    const displayName = buildDisplayName(
+      selectedProduct.name,
+      detailSize,
+      detailAddons
+    );
+    const id = lineKey(
+      selectedProduct.id,
+      detailSize,
+      detailAddons,
+      detailNote
+    );
+    pushCartLine({
+      id,
+      productId: selectedProduct.id,
+      name: selectedProduct.name,
+      price: unitPrice,
+      basePrice,
+      size: detailSize,
+      addons: detailAddons,
+      note: detailNote.trim(),
+      quantity: detailQty,
+      imageUrl: selectedProduct.imageUrl,
+      category: selectedProduct.category,
+      extraUnitPrice,
+      displayName,
+    });
+    toast("Added to cart");
+    setPhase("menu");
   };
 
   const updateQty = (id, delta) => {
@@ -168,85 +407,106 @@ export default function DigitalMenu() {
     );
   };
 
-  const beginCheckout = () => {
+  const removeLine = (id) => {
+    setCart((current) => current.filter((line) => line.id !== id));
+  };
+
+  const clearCart = () => {
     if (!cart.length) return;
-    setPhase("checkout");
-    setShowRewardsPopup(true);
-    setRewardsForm({
-      name: checkout.name || customer?.name || "",
-      phone: checkout.phone || customer?.phone || "",
+    if (window.confirm("Clear your cart?")) setCart([]);
+  };
+
+  const toggleAddon = (addon) => {
+    setDetailAddons((current) => {
+      const exists = current.some((a) => a.id === addon.id);
+      if (exists) return current.filter((a) => a.id !== addon.id);
+      return [...current, addon];
     });
   };
 
+  const sendServiceRequest = async (type) => {
+    setServiceBusy(type);
+    setError("");
+    try {
+      const result = await digitalMenuApi.serviceRequest({
+        tableNumber: pathTable,
+        type,
+      });
+      toast(result?.message || (type === "call_waiter" ? "Waiter called" : "Bill requested"));
+    } catch (problem) {
+      toast(errorText(problem, "Could not send request."));
+    } finally {
+      setServiceBusy("");
+    }
+  };
+
   const registerRewards = async () => {
+    const digits = rewardsPhone.replace(/\D/g, "");
+    if (digits.length !== 10) {
+      setError("Enter a valid 10-digit mobile number.");
+      return;
+    }
     setSubmitting(true);
     setError("");
     try {
-      const name = rewardsForm.name.trim() || checkout.name.trim();
-      const phone = rewardsForm.phone.trim();
-      if (!name) throw new Error("Enter your name to register for rewards.");
-      if (!phone) throw new Error("Enter your phone number to earn rewards.");
+      const name =
+        rewardsName.trim() ||
+        customer?.name ||
+        "Guest";
+      const phone = `+92${digits}`;
       const result = await digitalMenuApi.register({ name, phone });
       setCustomer(result.customer);
-      setCheckout((c) => ({
-        ...c,
-        name: result.customer.name || name,
-        phone: result.customer.phone || phone,
-      }));
-      setShowRewardsPopup(false);
-      setNotice(`Welcome${result.customer?.points ? ` · ${result.customer.points} pts` : ""}`);
+      setRewardsName(result.customer?.name || name);
+      toast(
+        result.customer?.points != null
+          ? `Welcome · ${result.customer.points} pts`
+          : "Joined AMOONS Rewards"
+      );
+      setPhase("home");
     } catch (problem) {
-      setError(errorText(problem, "Could not register rewards."));
+      setError(errorText(problem, "Could not join rewards."));
     } finally {
       setSubmitting(false);
     }
   };
 
-  const skipRewards = () => {
-    setShowRewardsPopup(false);
-    setCheckout((c) => ({
-      ...c,
-      redeemPoints: 0,
-      name: c.name || rewardsForm.name,
-      phone: c.phone || rewardsForm.phone,
-    }));
-  };
-
   const placeOrder = async () => {
+    if (!cart.length) return;
+    if (orderType === "Dine-In" && !(checkoutTable >= 1 && checkoutTable <= 4)) {
+      setError("Please select a table.");
+      return;
+    }
     setSubmitting(true);
     setError("");
     try {
-      const name = checkout.name.trim();
-      if (!name) throw new Error("Customer name is required.");
-      if (checkout.redeemPoints > 0 && !checkout.phone.trim()) {
-        throw new Error("Phone number is required to redeem rewards.");
-      }
-      if (checkout.redeemPoints > 0 && !getCustomerToken()) {
-        setShowRewardsPopup(true);
-        throw new Error("Register your number before redeeming rewards.");
-      }
-
-      const clientOrderKey = `dm-${tableNumber}-${Date.now()}-${Math.random()
+      const pay = PAYMENT_OPTIONS.find((p) => p.id === paymentUi) || PAYMENT_OPTIONS[0];
+      const customerName =
+        (customer?.name && String(customer.name).trim()) || "Guest";
+      const clientOrderKey = `dm-${pathTable}-${Date.now()}-${Math.random()
         .toString(36)
         .slice(2, 8)}`;
 
       const result = await digitalMenuApi.placeOrder({
-        tableNumber,
-        customerName: name,
-        customerPhone: checkout.phone.trim() || undefined,
-        paymentMethod: checkout.paymentMethod,
-        redeemPoints: checkout.redeemPoints || 0,
-        amountPaid: total,
+        tableNumber: orderType === "Dine-In" ? checkoutTable : pathTable,
+        customerName,
+        customerPhone: customer?.phone || undefined,
+        paymentMethod: pay.api,
+        orderType: orderType === "Takeaway" ? "Takeaway" : "Dine-In",
+        redeemPoints: 0,
+        amountPaid: cartTotal,
         clientOrderKey,
         items: cart.map((line) => ({
-          productId: line.id,
+          productId: line.productId,
           name: line.name,
           quantity: line.quantity,
+          displayName: line.displayName || line.name,
+          extraUnitPrice: Number(line.extraUnitPrice) || 0,
         })),
       });
 
       setConfirmation(result.order);
       setCart([]);
+      saveCart([]);
       setPhase("done");
       if (getCustomerToken()) {
         try {
@@ -263,465 +523,763 @@ export default function DigitalMenu() {
     }
   };
 
-  const brandName = catalogue?.business?.name || "Amoons";
-  const eligible = eligibleRewardTiers(customer?.points || 0);
+  const goHome = () => {
+    setConfirmation(null);
+    setCart([]);
+    saveCart([]);
+    setQuery("");
+    setCategory("All");
+    setPhase("home");
+  };
+
+  const onNav = (id) => {
+    if (id === "rewards") {
+      setPhase("rewards");
+      return;
+    }
+    if (id === "menu") {
+      setPhase("menu");
+      return;
+    }
+    if (id === "more") {
+      setPhase("more");
+      return;
+    }
+    setPhase("home");
+  };
+
+  const showNav = !["detail", "checkout", "done", "rewards"].includes(phase);
 
   if (loading) {
     return (
-      <div className="dm-page dm-page--center">
-        <div className="dm-loader">Loading {brandName} menu…</div>
+      <div className="dm-shell">
+        <div className="dm-phone dm-phone--center">
+          <div className="dm-loader">Loading AMOONS menu…</div>
+        </div>
       </div>
     );
   }
 
   if (error && !catalogue) {
     return (
-      <div className="dm-page dm-page--center">
-        <div className="dm-error-card">
-          <h1>Menu unavailable</h1>
-          <p>{error}</p>
-          <button type="button" className="dm-btn dm-btn--primary" onClick={() => window.location.reload()}>
-            Try again
-          </button>
+      <div className="dm-shell">
+        <div className="dm-phone dm-phone--center">
+          <div className="dm-error-card">
+            <h1>Menu unavailable</h1>
+            <p>{error}</p>
+            <button
+              type="button"
+              className="dm-btn dm-btn--primary"
+              onClick={() => window.location.reload()}
+            >
+              Try again
+            </button>
+          </div>
         </div>
       </div>
     );
   }
 
   return (
-    <div className={`dm-page dm-page--${phase}`}>
-      {notice ? <div className="dm-toast" role="status">{notice}</div> : null}
-
-      {phase === "landing" ? (
-        <section className="dm-hero">
-          <div className="dm-hero-overlay" />
-          <div className="dm-hero-copy">
-            <p className="dm-kicker">Table {tableNumber}</p>
-            <h1>{brandName}</h1>
-            <p className="dm-hero-sub">
-              {catalogue?.business?.tagline ||
-                "Scan. Order. Enjoy — and earn rewards with every visit."}
-            </p>
-            <button
-              type="button"
-              className="dm-btn dm-btn--primary dm-btn--xl"
-              onClick={() => setPhase("menu")}
-            >
-              Explore Menu
-            </button>
+    <div className="dm-shell">
+      <div className={`dm-phone dm-phone--${phase}`}>
+        {notice ? (
+          <div className="dm-toast" role="status">
+            {notice}
           </div>
-          <div className="dm-hero-grid" aria-hidden="true">
-            {products.slice(0, 6).map((item) =>
-              item.imageUrl ? (
-                <img key={item.id} src={item.imageUrl} alt="" />
-              ) : (
-                <ProductArt key={item.id} name={item.name} category={item.category} />
-              )
-            )}
-          </div>
-        </section>
-      ) : null}
+        ) : null}
 
-      {phase === "menu" || phase === "cart" ? (
-        <>
-          <header className="dm-top">
-            <div>
-              <p className="dm-kicker">Table {tableNumber}</p>
-              <strong>{brandName}</strong>
-            </div>
-            <button
-              type="button"
-              className="dm-cart-pill"
-              onClick={() => setPhase(cartCount ? "cart" : "menu")}
-            >
-              Cart · {cartCount}
-            </button>
-          </header>
-
-          <nav className="dm-cats" aria-label="Categories">
-            {categories.map((name) => (
+        {phase === "home" ? (
+          <section className="dm-screen dm-home" aria-label="Home">
+            <header className="dm-topbar">
+              <span className="dm-topbar-spacer" />
+              <BrandMark />
               <button
-                key={name}
                 type="button"
-                className={`dm-cat${category === name ? " dm-cat--on" : ""}`}
-                onClick={() => {
-                  setCategory(name);
+                className="dm-icon-btn"
+                aria-label="More"
+                onClick={() => setPhase("more")}
+              >
+                <MenuIcon size={22} strokeWidth={1.75} />
+              </button>
+            </header>
+
+            <div className="dm-home-hero">
+              <div className="dm-home-photo-wrap">
+                <img src="/login-coffee.jpg" alt="" className="dm-home-photo" />
+              </div>
+              <h1 className="dm-home-title">
+                Good Coffee.
+                <br />
+                Good Mood.
+              </h1>
+              <div className="dm-home-underline" aria-hidden="true" />
+              <div className="dm-home-cup">
+                <img
+                  src="/products/hot-cappuccino.png"
+                  alt="AMOONS coffee"
+                  onError={(e) => {
+                    e.currentTarget.onerror = null;
+                    e.currentTarget.src = "/logo.png";
+                  }}
+                />
+              </div>
+              <button
+                type="button"
+                className="dm-btn dm-btn--primary dm-btn--pill"
+                onClick={() => setPhase("menu")}
+              >
+                Explore Menu <ChevronRight size={18} aria-hidden="true" />
+              </button>
+            </div>
+
+            <label className="dm-search">
+              <Search size={18} strokeWidth={1.75} aria-hidden="true" />
+              <span className="dm-sr">Search items</span>
+              <input
+                value={query}
+                onChange={(event) => {
+                  setQuery(event.target.value);
                   setPhase("menu");
                 }}
-              >
-                {name}
-              </button>
-            ))}
-          </nav>
+                onFocus={() => {
+                  if (query) setPhase("menu");
+                }}
+                placeholder="Search items..."
+                inputMode="search"
+              />
+            </label>
 
-          {phase === "menu" ? (
-            <main className="dm-main">
+            <div className="dm-home-actions">
+              <button
+                type="button"
+                className="dm-btn dm-btn--ghost-pill"
+                disabled={serviceBusy === "call_waiter"}
+                onClick={() => sendServiceRequest("call_waiter")}
+              >
+                <Phone size={16} strokeWidth={1.75} aria-hidden="true" />
+                {serviceBusy === "call_waiter" ? "Calling…" : "Call Waiter"}
+              </button>
+              <button
+                type="button"
+                className="dm-btn dm-btn--ghost-pill"
+                disabled={serviceBusy === "request_bill"}
+                onClick={() => sendServiceRequest("request_bill")}
+              >
+                <Receipt size={16} strokeWidth={1.75} aria-hidden="true" />
+                {serviceBusy === "request_bill" ? "Sending…" : "Request Bill"}
+              </button>
+            </div>
+            <p className="dm-table-chip">Table {pathTable}</p>
+          </section>
+        ) : null}
+
+        {phase === "menu" ? (
+          <section className="dm-screen dm-menu" aria-label="Menu">
+            <header className="dm-topbar">
+              <span className="dm-topbar-spacer" />
+              <BrandMark compact />
+              <button
+                type="button"
+                className="dm-icon-btn"
+                aria-label="More"
+                onClick={() => setPhase("more")}
+              >
+                <MenuIcon size={22} strokeWidth={1.75} />
+              </button>
+            </header>
+
+            <label className="dm-search">
+              <Search size={18} strokeWidth={1.75} aria-hidden="true" />
+              <span className="dm-sr">Search for items</span>
+              <input
+                value={query}
+                onChange={(event) => setQuery(event.target.value)}
+                placeholder="Search for items..."
+                inputMode="search"
+              />
+            </label>
+
+            <nav className="dm-cats" aria-label="Categories">
+              {categories.map((name) => (
+                <button
+                  key={name}
+                  type="button"
+                  className={`dm-cat${category === name ? " dm-cat--on" : ""}`}
+                  onClick={() => setCategory(name)}
+                >
+                  {name}
+                </button>
+              ))}
+            </nav>
+
+            {!visible.length ? (
+              <div className="dm-empty">
+                <strong>No matches</strong>
+                <p>Try another category or clear your search.</p>
+                {query ? (
+                  <button
+                    type="button"
+                    className="dm-btn dm-btn--ghost-pill"
+                    onClick={() => setQuery("")}
+                  >
+                    Clear search
+                  </button>
+                ) : null}
+              </div>
+            ) : (
               <div className="dm-grid">
                 {visible.map((item) => (
                   <article key={item.id} className="dm-card">
-                    <div className="dm-card-media">
-                      {item.imageUrl ? (
-                        <img src={item.imageUrl} alt={item.name} />
-                      ) : (
-                        <ProductArt name={item.name} category={item.category} />
-                      )}
-                    </div>
-                    <div className="dm-card-body">
-                      <h3>{item.name}</h3>
-                      <p>{item.description || item.category}</p>
-                      <div className="dm-card-row">
-                        <strong>{money(item.price)}</strong>
-                        <button
-                          type="button"
-                          className="dm-btn dm-btn--soft"
-                          onClick={() => addToCart(item)}
-                        >
-                          Add to Cart
-                        </button>
+                    <button
+                      type="button"
+                      className="dm-card-hit"
+                      onClick={() => openDetail(item)}
+                      aria-label={item.name}
+                    >
+                      <div className="dm-card-media">
+                        <ProductArt
+                          name={item.name}
+                          category={item.category}
+                          imageUrl={item.imageUrl}
+                          alt={item.name}
+                        />
                       </div>
-                    </div>
+                      <h3>{item.name}</h3>
+                      <p className="dm-card-price">{money(item.price)}</p>
+                    </button>
+                    <button
+                      type="button"
+                      className="dm-card-add"
+                      aria-label={`Add ${item.name}`}
+                      onClick={() => quickAdd(item)}
+                    >
+                      <Plus size={18} strokeWidth={2.25} />
+                    </button>
                   </article>
                 ))}
               </div>
+            )}
 
-              {suggestions.length ? (
-                <section className="dm-suggest">
-                  <h2>You may also like</h2>
-                  <div className="dm-suggest-row">
-                    {suggestions.map((item) => (
-                      <button
-                        key={item.id}
-                        type="button"
-                        className="dm-suggest-card"
-                        onClick={() => addToCart(item)}
-                      >
-                        {item.imageUrl ? (
-                          <img src={item.imageUrl} alt="" />
-                        ) : (
-                          <ProductArt name={item.name} />
-                        )}
-                        <span>{item.name}</span>
-                        <small>{money(item.price)}</small>
-                      </button>
-                    ))}
-                  </div>
-                </section>
+            {cartCount > 0 ? (
+              <button
+                type="button"
+                className="dm-cart-fab"
+                onClick={() => setPhase("cart")}
+              >
+                View cart · {cartCount} · {money(cartSubtotal)}
+              </button>
+            ) : null}
+          </section>
+        ) : null}
+
+        {phase === "detail" && selectedProduct ? (
+          <section className="dm-screen dm-detail" aria-label="Product detail">
+            <header className="dm-topbar dm-topbar--spread">
+              <button
+                type="button"
+                className="dm-icon-btn"
+                aria-label="Back"
+                onClick={() => setPhase("menu")}
+              >
+                <ArrowLeft size={22} strokeWidth={1.75} />
+              </button>
+              <button
+                type="button"
+                className={`dm-icon-btn${favorited ? " dm-icon-btn--loved" : ""}`}
+                aria-label="Favorite"
+                onClick={() => setFavorited((v) => !v)}
+              >
+                <Heart
+                  size={22}
+                  strokeWidth={1.75}
+                  fill={favorited ? "currentColor" : "none"}
+                />
+              </button>
+            </header>
+
+            <div className="dm-detail-media">
+              <ProductArt
+                name={selectedProduct.name}
+                category={selectedProduct.category}
+                imageUrl={selectedProduct.imageUrl}
+                alt={selectedProduct.name}
+              />
+            </div>
+
+            <div className="dm-detail-body">
+              <div className="dm-detail-head">
+                <h1>{selectedProduct.name}</h1>
+                <strong>{money(detailUnit)}</strong>
+              </div>
+              {selectedProduct.description ? (
+                <p className="dm-detail-desc">{selectedProduct.description}</p>
               ) : null}
-            </main>
-          ) : null}
 
-          {phase === "cart" ? (
-            <main className="dm-main dm-cart">
-              <h2>Your cart</h2>
-              {!cart.length ? (
-                <p className="dm-empty">Your cart is empty.</p>
-              ) : (
+              <fieldset className="dm-fieldset">
+                <legend>Select Size</legend>
+                <div className="dm-size-row">
+                  {SIZE_OPTIONS.map((size) => (
+                    <button
+                      key={size.id}
+                      type="button"
+                      className={`dm-size${detailSize === size.id ? " dm-size--on" : ""}`}
+                      onClick={() => setDetailSize(size.id)}
+                    >
+                      {size.label}
+                      {size.extra > 0 ? (
+                        <small>+{size.extra}</small>
+                      ) : null}
+                    </button>
+                  ))}
+                </div>
+              </fieldset>
+
+              <fieldset className="dm-fieldset">
+                <legend>Add-Ons</legend>
+                <div className="dm-addons">
+                  {ADDON_OPTIONS.map((addon) => {
+                    const checked = detailAddons.some((a) => a.id === addon.id);
+                    return (
+                      <label key={addon.id} className="dm-addon">
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={() => toggleAddon(addon)}
+                        />
+                        <span>{addon.label}</span>
+                        <em>+{money(addon.price)}</em>
+                      </label>
+                    );
+                  })}
+                </div>
+              </fieldset>
+
+              <label className="dm-fieldset dm-notes">
+                <span>Special Instructions</span>
+                <textarea
+                  value={detailNote}
+                  onChange={(event) => setDetailNote(event.target.value)}
+                  placeholder="Any special request..."
+                  rows={3}
+                />
+              </label>
+            </div>
+
+            <footer className="dm-detail-foot">
+              <div className="dm-qty">
+                <button
+                  type="button"
+                  aria-label="Decrease quantity"
+                  onClick={() => setDetailQty((q) => Math.max(1, q - 1))}
+                >
+                  −
+                </button>
+                <span>{detailQty}</span>
+                <button
+                  type="button"
+                  aria-label="Increase quantity"
+                  onClick={() => setDetailQty((q) => q + 1)}
+                >
+                  +
+                </button>
+              </div>
+              <button
+                type="button"
+                className="dm-btn dm-btn--primary dm-btn--pill"
+                onClick={addDetailToCart}
+              >
+                Add to Cart · {money(detailTotal)}
+              </button>
+            </footer>
+          </section>
+        ) : null}
+
+        {phase === "cart" ? (
+          <section className="dm-screen dm-cart" aria-label="Cart">
+            <header className="dm-topbar dm-topbar--spread">
+              <button
+                type="button"
+                className="dm-icon-btn"
+                aria-label="Back"
+                onClick={() => setPhase("menu")}
+              >
+                <ArrowLeft size={22} strokeWidth={1.75} />
+              </button>
+              <h1 className="dm-screen-title">Your Cart</h1>
+              <button
+                type="button"
+                className="dm-icon-btn"
+                aria-label="Clear cart"
+                onClick={clearCart}
+              >
+                <Trash2 size={20} strokeWidth={1.75} />
+              </button>
+            </header>
+
+            {!cart.length ? (
+              <div className="dm-empty">
+                <strong>Your cart is empty</strong>
+                <p>Browse the menu and add something delicious.</p>
+                <button
+                  type="button"
+                  className="dm-btn dm-btn--primary dm-btn--pill"
+                  onClick={() => setPhase("menu")}
+                >
+                  Explore Menu <ChevronRight size={18} aria-hidden="true" />
+                </button>
+              </div>
+            ) : (
+              <>
                 <ul className="dm-cart-list">
                   {cart.map((line) => (
                     <li key={line.id}>
-                      <div>
-                        <strong>{line.name}</strong>
-                        <small>{money(line.price)}</small>
+                      <div className="dm-cart-thumb" aria-hidden="true">
+                        <ProductArt
+                          name={line.name}
+                          category={line.category}
+                          imageUrl={line.imageUrl}
+                          alt=""
+                        />
                       </div>
-                      <div className="dm-qty">
-                        <button type="button" onClick={() => updateQty(line.id, -1)}>
-                          −
-                        </button>
-                        <span>{line.quantity}</span>
-                        <button type="button" onClick={() => updateQty(line.id, 1)}>
-                          +
+                      <div className="dm-cart-copy">
+                        <strong>{line.displayName || line.name}</strong>
+                        <small>
+                          {line.size}
+                          {line.addons?.length
+                            ? ` · ${line.addons.map((a) => a.label).join(", ")}`
+                            : ""}
+                        </small>
+                        <em>{money(line.price)}</em>
+                      </div>
+                      <div className="dm-cart-controls">
+                        <div className="dm-qty dm-qty--sm">
+                          <button
+                            type="button"
+                            aria-label="Decrease quantity"
+                            onClick={() => updateQty(line.id, -1)}
+                          >
+                            −
+                          </button>
+                          <span>{line.quantity}</span>
+                          <button
+                            type="button"
+                            aria-label="Increase quantity"
+                            onClick={() => updateQty(line.id, 1)}
+                          >
+                            +
+                          </button>
+                        </div>
+                        <button
+                          type="button"
+                          className="dm-icon-btn dm-icon-btn--sm"
+                          aria-label="Remove item"
+                          onClick={() => removeLine(line.id)}
+                        >
+                          <Trash2 size={16} strokeWidth={1.75} />
                         </button>
                       </div>
-                      <strong>{money(line.price * line.quantity)}</strong>
                     </li>
                   ))}
                 </ul>
-              )}
-              <div className="dm-cart-foot">
-                <p>
-                  Subtotal <strong>{money(cartSubtotal)}</strong>
-                </p>
+
+                <div className="dm-summary">
+                  <p>
+                    <span>Subtotal</span>
+                    <strong>{money(cartSubtotal)}</strong>
+                  </p>
+                  <p>
+                    <span>Tax (10%)</span>
+                    <strong>{money(cartTax)}</strong>
+                  </p>
+                  <p className="dm-summary-total">
+                    <span>Total</span>
+                    <strong>{money(cartTotal)}</strong>
+                  </p>
+                </div>
+
                 <button
                   type="button"
-                  className="dm-btn dm-btn--primary"
-                  disabled={!cart.length}
-                  onClick={beginCheckout}
+                  className="dm-btn dm-btn--primary dm-btn--pill dm-btn--block"
+                  onClick={() => setPhase("checkout")}
                 >
-                  Checkout
+                  Proceed to Checkout <ChevronRight size={18} aria-hidden="true" />
+                </button>
+              </>
+            )}
+          </section>
+        ) : null}
+
+        {phase === "checkout" ? (
+          <section className="dm-screen dm-checkout" aria-label="Checkout">
+            <header className="dm-topbar dm-topbar--spread">
+              <button
+                type="button"
+                className="dm-icon-btn"
+                aria-label="Back"
+                onClick={() => setPhase("cart")}
+              >
+                <ArrowLeft size={22} strokeWidth={1.75} />
+              </button>
+              <h1 className="dm-screen-title">Checkout</h1>
+              <span className="dm-topbar-spacer" />
+            </header>
+
+            {error ? <p className="dm-banner dm-banner--error">{error}</p> : null}
+
+            <fieldset className="dm-fieldset">
+              <legend>Order Type</legend>
+              <div className="dm-type-row">
+                <button
+                  type="button"
+                  className={`dm-type-card${orderType === "Dine-In" ? " dm-type-card--on" : ""}`}
+                  onClick={() => setOrderType("Dine-In")}
+                >
+                  <UtensilsCrossed size={22} strokeWidth={1.6} />
+                  <span>Dine-in</span>
                 </button>
                 <button
                   type="button"
-                  className="dm-btn dm-btn--ghost"
-                  onClick={() => setPhase("menu")}
+                  className={`dm-type-card${orderType === "Takeaway" ? " dm-type-card--on" : ""}`}
+                  onClick={() => setOrderType("Takeaway")}
                 >
-                  Keep browsing
+                  <ShoppingBag size={22} strokeWidth={1.6} />
+                  <span>Takeaway</span>
                 </button>
               </div>
-            </main>
-          ) : null}
-
-          {cartCount > 0 && phase === "menu" ? (
-            <button
-              type="button"
-              className="dm-fab"
-              onClick={() => setPhase("cart")}
-            >
-              View cart · {cartCount} · {money(cartSubtotal)}
-            </button>
-          ) : null}
-        </>
-      ) : null}
-
-      {phase === "checkout" ? (
-        <main className="dm-main dm-checkout">
-          <header className="dm-checkout-head">
-            <button type="button" className="dm-link" onClick={() => setPhase("cart")}>
-              ← Cart
-            </button>
-            <h2>Checkout · Table {tableNumber}</h2>
-          </header>
-
-          {error ? <p className="dm-banner dm-banner--error">{error}</p> : null}
-
-          <label className="dm-field">
-            Customer name *
-            <input
-              value={checkout.name}
-              onChange={(event) =>
-                setCheckout((c) => ({ ...c, name: event.target.value }))
-              }
-              placeholder="Your name"
-              required
-            />
-          </label>
-
-          <label className="dm-field">
-            Phone number (optional)
-            <input
-              value={checkout.phone}
-              onChange={(event) =>
-                setCheckout((c) => ({ ...c, phone: event.target.value, redeemPoints: 0 }))
-              }
-              placeholder="03XX XXXXXXX"
-              inputMode="tel"
-            />
-            <small>
-              Add your number to earn {catalogue?.pointsPerOrder || 10} loyalty
-              points on every completed order and redeem rewards.
-            </small>
-          </label>
-
-          {customer ? (
-            <div className="dm-points">
-              <strong>{customer.points} points</strong>
-              <span>available on {customer.phone}</span>
-            </div>
-          ) : null}
-
-          <fieldset className="dm-pay">
-            <legend>Payment</legend>
-            {["Cash", "Card"].map((method) => (
-              <label key={method} className="dm-pay-option">
-                <input
-                  type="radio"
-                  name="pay"
-                  checked={checkout.paymentMethod === method}
-                  onChange={() =>
-                    setCheckout((c) => ({ ...c, paymentMethod: method }))
-                  }
-                />
-                <span>{method}</span>
-              </label>
-            ))}
-          </fieldset>
-
-          {(customer || checkout.phone) && (
-            <fieldset className="dm-rewards">
-              <legend>Redeem rewards</legend>
-              <label className="dm-pay-option">
-                <input
-                  type="radio"
-                  name="redeem"
-                  checked={checkout.redeemPoints === 0}
-                  onChange={() => setCheckout((c) => ({ ...c, redeemPoints: 0 }))}
-                />
-                <span>No reward</span>
-              </label>
-              {REWARD_TIERS.map((tier) => {
-                const can =
-                  (customer?.points || 0) >= tier.points && Boolean(getCustomerToken());
-                return (
-                  <label
-                    key={tier.points}
-                    className={`dm-pay-option${!can ? " dm-pay-option--disabled" : ""}`}
-                  >
-                    <input
-                      type="radio"
-                      name="redeem"
-                      disabled={!can}
-                      checked={checkout.redeemPoints === tier.points}
-                      onChange={() =>
-                        setCheckout((c) => ({ ...c, redeemPoints: tier.points }))
-                      }
-                    />
-                    <span>
-                      {tier.points} pts · {tier.label}
-                      {!can ? " (need points / register)" : ""}
-                    </span>
-                  </label>
-                );
-              })}
-              {eligible.length ? (
-                <p className="dm-hint">
-                  You can redeem: {eligible.map((t) => t.label).join(", ")}
-                </p>
-              ) : null}
             </fieldset>
-          )}
 
-          <div className="dm-summary">
-            <p>
-              <span>Subtotal</span>
-              <strong>{money(cartSubtotal)}</strong>
-            </p>
-            {discountAmount > 0 ? (
+            {orderType === "Dine-In" ? (
+              <fieldset className="dm-fieldset">
+                <legend>Select Table (Dine-in)</legend>
+                <div className="dm-table-row">
+                  {[1, 2, 3, 4].map((n) => (
+                    <button
+                      key={n}
+                      type="button"
+                      className={`dm-cat${checkoutTable === n ? " dm-cat--on" : ""}`}
+                      onClick={() => setCheckoutTable(n)}
+                    >
+                      Table {n}
+                    </button>
+                  ))}
+                </div>
+              </fieldset>
+            ) : null}
+
+            <fieldset className="dm-fieldset">
+              <legend>Payment Method</legend>
+              <div className="dm-pay-grid">
+                {PAYMENT_OPTIONS.map((opt) => {
+                  const Icon = opt.icon;
+                  const on = paymentUi === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      className={`dm-pay-tile${on ? " dm-pay-tile--on" : ""}`}
+                      onClick={() => setPaymentUi(opt.id)}
+                    >
+                      <Icon size={22} strokeWidth={1.6} />
+                      <span>{opt.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </fieldset>
+
+            <div className="dm-summary">
               <p>
-                <span>Reward discount</span>
-                <strong>−{money(discountAmount)}</strong>
+                <span>Items</span>
+                <strong>{cartCount}</strong>
               </p>
-            ) : null}
-            <p>
-              <span>Tax ({taxRate}%)</span>
-              <strong>{money(taxAmount)}</strong>
-            </p>
-            <p className="dm-summary-total">
-              <span>Total</span>
-              <strong>{money(total)}</strong>
-            </p>
-          </div>
+              <p className="dm-summary-total">
+                <span>Total</span>
+                <strong>{money(cartTotal)}</strong>
+              </p>
+              <p className="dm-hint">
+                Ordering as {customer?.name || "Guest"}
+                {customer?.phone ? ` · ${customer.phone}` : ""}
+              </p>
+            </div>
 
-          <button
-            type="button"
-            className="dm-btn dm-btn--primary dm-btn--xl"
-            disabled={submitting || !cart.length}
-            onClick={placeOrder}
-          >
-            {submitting ? "Placing order…" : "Place order"}
-          </button>
-          <button
-            type="button"
-            className="dm-btn dm-btn--ghost"
-            onClick={() => setShowRewardsPopup(true)}
-          >
-            Register number & earn rewards
-          </button>
-        </main>
-      ) : null}
-
-      {phase === "done" && confirmation ? (
-        <main className="dm-main dm-done">
-          <div className="dm-done-card">
-            <p className="dm-kicker">Order confirmed</p>
-            <h1>{confirmation.orderNumber}</h1>
-            <p>Table {confirmation.tableNumber} · {confirmation.paymentMethod}</p>
-            <ul>
-              {(confirmation.items || []).map((item, index) => (
-                <li key={`${item.name}-${index}`}>
-                  <span>
-                    {item.quantity} × {item.name}
-                  </span>
-                  <strong>{money(item.lineTotal)}</strong>
-                </li>
-              ))}
-            </ul>
-            <p className="dm-done-total">
-              Total <strong>{money(confirmation.total)}</strong>
-            </p>
-            {confirmation.redeemedPoints > 0 ? (
-              <p className="dm-done-pts">
-                Redeemed {confirmation.redeemedPoints} points
-              </p>
-            ) : null}
-            {confirmation.loyaltyPointsPending > 0 ? (
-              <p className="dm-done-pts">
-                +{confirmation.loyaltyPointsPending} points pending when the
-                kitchen marks your order completed & paid
-              </p>
-            ) : null}
-            {confirmation.loyaltyPointsBalance != null ? (
-              <p className="dm-done-pts">
-                Balance now: {confirmation.loyaltyPointsBalance} pts
-              </p>
-            ) : null}
             <button
               type="button"
-              className="dm-btn dm-btn--primary"
-              onClick={() => {
-                setConfirmation(null);
-                setPhase("landing");
-                setCheckout({
-                  name: customer?.name || "",
-                  phone: customer?.phone || "",
-                  paymentMethod: "Cash",
-                  redeemPoints: 0,
-                });
-              }}
+              className="dm-btn dm-btn--primary dm-btn--pill dm-btn--block"
+              disabled={submitting || !cart.length}
+              onClick={placeOrder}
             >
-              Back to menu
+              {submitting ? "Placing order…" : (
+                <>
+                  Place Order <ChevronRight size={18} aria-hidden="true" />
+                </>
+              )}
             </button>
-          </div>
-        </main>
-      ) : null}
+          </section>
+        ) : null}
 
-      {showRewardsPopup ? (
-        <div className="dm-modal-scrim" role="presentation">
-          <div className="dm-modal" role="dialog" aria-modal="true">
-            <h2>Register Your Number & Earn Rewards</h2>
-            <p>
-              Earn {catalogue?.pointsPerOrder || 10} points on every successful
-              eligible order. Redeem for discounts configured by {brandName}.
-            </p>
-            {error ? <p className="dm-banner dm-banner--error">{error}</p> : null}
-            <label className="dm-field">
-              Name
-              <input
-                value={rewardsForm.name}
-                onChange={(event) =>
-                  setRewardsForm((f) => ({ ...f, name: event.target.value }))
-                }
-              />
-            </label>
-            <label className="dm-field">
-              Phone number
-              <input
-                value={rewardsForm.phone}
-                onChange={(event) =>
-                  setRewardsForm((f) => ({ ...f, phone: event.target.value }))
-                }
-                inputMode="tel"
-                placeholder="03XX XXXXXXX"
-              />
-            </label>
-            <div className="dm-modal-actions">
-              <button
-                type="button"
-                className="dm-btn dm-btn--primary"
-                disabled={submitting}
-                onClick={registerRewards}
-              >
-                {submitting ? "Saving…" : "Register / Link rewards"}
-              </button>
-              <button
-                type="button"
-                className="dm-btn dm-btn--ghost"
-                onClick={skipRewards}
-              >
-                Continue without rewards
-              </button>
+        {phase === "done" && confirmation ? (
+          <section className="dm-screen dm-done" aria-label="Order confirmed">
+            <div className="dm-done-deco" aria-hidden="true" />
+            <div className="dm-done-check">
+              <Check size={36} strokeWidth={2.5} />
             </div>
-          </div>
-        </div>
-      ) : null}
+            <h1>Order Confirmed!</h1>
+            <p className="dm-done-sub">
+              Your order has been placed successfully.
+            </p>
+            <div className="dm-done-card">
+              <p>
+                <span>Order ID</span>
+                <strong>{confirmation.orderNumber}</strong>
+              </p>
+              <p>
+                <span>Table No</span>
+                <strong>
+                  {confirmation.tableNumber != null
+                    ? confirmation.tableNumber
+                    : "Takeaway"}
+                </strong>
+              </p>
+              <p>
+                <span>Est. Time</span>
+                <strong>15 – 20 min</strong>
+              </p>
+            </div>
+            <button
+              type="button"
+              className="dm-btn dm-btn--primary dm-btn--pill"
+              onClick={goHome}
+            >
+              <Home size={18} strokeWidth={1.75} aria-hidden="true" />
+              Back to Home
+            </button>
+          </section>
+        ) : null}
+
+        {phase === "rewards" ? (
+          <section className="dm-screen dm-rewards" aria-label="Rewards">
+            <button
+              type="button"
+              className="dm-icon-btn dm-rewards-close"
+              aria-label="Close"
+              onClick={() => setPhase("home")}
+            >
+              <X size={22} strokeWidth={1.75} />
+            </button>
+            <div className="dm-rewards-deco" aria-hidden="true" />
+            <BrandMark />
+            <div className="dm-rewards-gift" aria-hidden="true">
+              <Gift size={48} strokeWidth={1.4} />
+            </div>
+            <h1>AMOONS Rewards</h1>
+            <p>Join our rewards program and get exclusive benefits!</p>
+            {error ? <p className="dm-banner dm-banner--error">{error}</p> : null}
+            {customer ? (
+              <div className="dm-points-card">
+                <strong>{customer.points ?? 0} points</strong>
+                <span>{customer.phone}</span>
+              </div>
+            ) : null}
+            <label className="dm-phone-field">
+              <span className="dm-phone-prefix" aria-hidden="true">
+                🇵🇰 +92
+              </span>
+              <input
+                value={rewardsPhone}
+                onChange={(event) =>
+                  setRewardsPhone(event.target.value.replace(/\D/g, "").slice(0, 10))
+                }
+                placeholder="Enter Contact Number"
+                inputMode="tel"
+                maxLength={10}
+              />
+            </label>
+            <label className="dm-field-soft">
+              <span className="dm-sr">Name</span>
+              <input
+                value={rewardsName}
+                onChange={(event) => setRewardsName(event.target.value)}
+                placeholder="Your name (optional)"
+              />
+            </label>
+            <button
+              type="button"
+              className="dm-btn dm-btn--primary dm-btn--pill dm-btn--block"
+              disabled={submitting}
+              onClick={registerRewards}
+            >
+              {submitting ? "Joining…" : (
+                <>
+                  Join Now <ChevronRight size={18} aria-hidden="true" />
+                </>
+              )}
+            </button>
+            <div className="dm-perks">
+              <div>
+                <Star size={20} strokeWidth={1.6} />
+                <span>Earn Points</span>
+              </div>
+              <div>
+                <Gift size={20} strokeWidth={1.6} />
+                <span>Get Rewards</span>
+              </div>
+              <div>
+                <Store size={20} strokeWidth={1.6} />
+                <span>Exclusive Offers</span>
+              </div>
+            </div>
+          </section>
+        ) : null}
+
+        {phase === "more" ? (
+          <section className="dm-screen dm-more" aria-label="More">
+            <header className="dm-topbar">
+              <span className="dm-topbar-spacer" />
+              <BrandMark compact />
+              <span className="dm-topbar-spacer" />
+            </header>
+            <h1 className="dm-screen-title dm-screen-title--left">More</h1>
+            <div className="dm-more-list">
+              <button
+                type="button"
+                className="dm-more-row"
+                disabled={serviceBusy === "call_waiter"}
+                onClick={() => sendServiceRequest("call_waiter")}
+              >
+                <Phone size={18} strokeWidth={1.75} />
+                <span>Call Waiter</span>
+                <ChevronRight size={16} />
+              </button>
+              <button
+                type="button"
+                className="dm-more-row"
+                disabled={serviceBusy === "request_bill"}
+                onClick={() => sendServiceRequest("request_bill")}
+              >
+                <Receipt size={18} strokeWidth={1.75} />
+                <span>Request Bill</span>
+                <ChevronRight size={16} />
+              </button>
+              <div className="dm-more-about">
+                <strong>About AMOONS</strong>
+                <p>
+                  Crafted drinks, warm hospitality, and effortless ordering from
+                  your table. Table {pathTable}.
+                </p>
+                <p>
+                  {catalogue?.business?.tagline ||
+                    "Good Coffee. Good Mood. Est. 2024."}
+                </p>
+              </div>
+            </div>
+          </section>
+        ) : null}
+
+        {showNav ? (
+          <BottomNav phase={phase} cartCount={cartCount} onNavigate={onNav} />
+        ) : null}
+      </div>
     </div>
   );
 }

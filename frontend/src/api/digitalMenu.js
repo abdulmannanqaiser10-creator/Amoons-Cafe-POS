@@ -62,11 +62,42 @@ export const digitalMenuApi = {
     const { data } = await api.post("/digital-menu/orders", payload, { headers });
     return data;
   },
+
+  async serviceRequest({ tableNumber, type, note }) {
+    const { data } = await api.post("/digital-menu/service-requests", {
+      tableNumber,
+      type,
+      note,
+    });
+    return data;
+  },
+
+  async listServiceRequests(params = {}) {
+    const token =
+      typeof localStorage !== "undefined" ? localStorage.getItem("token") : "";
+    const { data } = await api.get("/digital-menu/service-requests", {
+      params,
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    });
+    return data;
+  },
+
+  async resolveServiceRequest(id) {
+    const token =
+      typeof localStorage !== "undefined" ? localStorage.getItem("token") : "";
+    const { data } = await api.patch(
+      `/digital-menu/service-requests/${id}/resolve`,
+      {},
+      { headers: token ? { Authorization: `Bearer ${token}` } : {} }
+    );
+    return data;
+  },
 };
 
 export function money(value) {
-  return `Rs ${(Number(value) || 0).toLocaleString("en-PK", {
+  const amount = Number(value) || 0;
+  return `Rs. ${amount.toLocaleString("en-PK", {
     minimumFractionDigits: 0,
-    maximumFractionDigits: 2,
+    maximumFractionDigits: 0,
   })}`;
 }

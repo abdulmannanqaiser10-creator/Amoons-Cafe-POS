@@ -19,5 +19,6 @@ router.get("/customer/me", requireCustomer, websiteCustomers.me);
 router.get("/customer/rewards", requireCustomer, websiteCustomers.rewards);
 
 router.post("/orders", optionalCustomer, websiteOrders.create);
+router.get("/orders/:ref", websiteOrders.getStatus);
 
 module.exports = router;

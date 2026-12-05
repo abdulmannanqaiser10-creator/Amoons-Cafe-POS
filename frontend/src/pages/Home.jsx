@@ -4,6 +4,7 @@ import { useLocation, useNavigate } from "react-router-dom";
 import MenuItems from "../components/MenuItems";
 import CurrentOrder from "../components/CurrentOrder";
 import PosWebsiteOrderNotice from "../components/PosWebsiteOrderNotice";
+import PosServiceRequestNotice from "../components/PosServiceRequestNotice";
 import ConfirmDialog from "../components/orders/ConfirmDialog";
 import {
   authApi,
@@ -523,15 +524,23 @@ function Home() {
 
         if (incoming.length && getDisplayPreferences().orderAlerts) {
           const order = incoming[0];
+          const note = String(order.note || "");
+          const isDigital =
+            /^DM-/i.test(String(order.orderNumber || "")) ||
+            /Source:\s*Digital Menu/i.test(note);
           const isWeb =
-            order.channel === "Web" ||
-            !order.createdBy ||
-            /website/i.test(order.note || "");
-          const title = isWeb
-            ? `New Web order ${order.orderNumber}`
-            : `New order ${order.orderNumber}`;
+            !isDigital &&
+            (order.channel === "Web" ||
+              /^WEB-/i.test(String(order.orderNumber || "")) ||
+              /Source:\s*Website/i.test(note));
+          const title = isDigital
+            ? `New Digital Menu order ${order.orderNumber}`
+            : isWeb
+              ? `New Web order ${order.orderNumber}`
+              : `New order ${order.orderNumber}`;
           showToast(title);
-          if (isWeb) playOrderAlertTone();
+          // Dedicated modal + looping sound handles Digital Menu / Website alerts.
+          if (!isDigital && !isWeb) playOrderAlertTone();
           if (
             "Notification" in window &&
             Notification.permission === "granted"
@@ -782,10 +791,17 @@ function Home() {
 
   useEffect(() => {
     const editOrderId = location.state?.editOrderId;
-    if (!editOrderId || editLoadRef.current === editOrderId) return undefined;
+    if (!editOrderId) return undefined;
+
+    // Allow re-opening the same order from a later notification / deep link.
+    const loadToken = `${editOrderId}:${location.state?.openSource || "edit"}:${
+      location.state?.openNonce || location.key || ""
+    }`;
+    if (editLoadRef.current === loadToken) return undefined;
 
     let cancelled = false;
-    editLoadRef.current = editOrderId;
+    editLoadRef.current = loadToken;
+    showToast("Opening order…");
 
     (async () => {
       try {
@@ -821,12 +837,22 @@ function Home() {
         )
           ? order.paymentMethod
           : "Cash";
+        const noteTable =
+          order.tableNumber ||
+          (() => {
+            const noteMatch = String(order.note || "").match(/Table:\s*(\d{1,2})/i);
+            if (noteMatch) return Number(noteMatch[1]);
+            const addrMatch = String(order.deliveryAddress || "").match(
+              /Table\s*(\d{1,2})/i
+            );
+            return addrMatch ? Number(addrMatch[1]) : null;
+          })();
         setOrderForm({
           ...emptyOrderForm,
           customerName: order.customerName || "",
           customerPhone: order.customerPhone || "",
           channel: order.channel || "Dine-In",
-          tableNumber: order.tableNumber || null,
+          tableNumber: noteTable || null,
           paymentMethod,
           riderName: order.riderName || "",
           riderPhone: order.riderPhone || "",
@@ -850,6 +876,7 @@ function Home() {
         setOrderOpen(true);
         showToast(`Opened ${order.orderNumber} in Current Order`);
         navigate(location.pathname, { replace: true, state: {} });
+        editLoadRef.current = null;
       } catch (error) {
         if (!cancelled) {
           showToast(errorMessage(error, "Could not load that order for editing."));
@@ -862,7 +889,7 @@ function Home() {
     return () => {
       cancelled = true;
     };
-  }, [location.state, location.pathname, navigate, showToast]);
+  }, [location.state, location.key, location.pathname, navigate, showToast]);
 
   const prepareOrderCheckout = () => {
     const cartSnapshot = cart.map((item) => {
@@ -1303,6 +1330,17 @@ function Home() {
 
     reload();
 
+    window.dispatchEvent(
+      new CustomEvent("softpos:order-updated", {
+        detail: {
+          id: order?.id,
+          orderNumber: order?.orderNumber,
+          status: doComplete && completed ? "Completed" : order?.status || "Pending",
+          channel: order?.channel,
+        },
+      })
+    );
+
     if (doComplete && completed) {
       if (printed) {
         const alert = announceNewOrder(order);
@@ -1442,7 +1480,12 @@ function Home() {
             <span />
           </button>
           <div className="dash-brand-est" aria-label="AMOONS EST.2024">
-            <strong>AMOONS</strong>
+            <img
+              className="dash-brand-logo"
+              src="/logo.png"
+              alt="Amoons"
+              decoding="async"
+            />
           </div>
         </div>
 
@@ -1582,6 +1625,7 @@ function Home() {
       </div>
 
       <PosWebsiteOrderNotice />
+      <PosServiceRequestNotice />
 
       {orderOpen ? (
         <>
